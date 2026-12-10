@@ -1,0 +1,17 @@
+# kernel build artifacts
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+.*.cmd
+modules.order
+Module.symvers
+.tmp_versions/
+
+# never commit reverse-engineering material
+*.o_shipped
+ghidra/
+decomp/
+*.gpr
+*.rep/

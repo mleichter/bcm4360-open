@@ -1,0 +1,2 @@
+obj-m := bcm4360.o
+bcm4360-y := main.o
