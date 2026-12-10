@@ -172,7 +172,8 @@ index (`byte offset >> 2`); bit 1 of the byte offset selects the low
    | `0x548` | `0x0010 \| f` (commit) | `0x0010 \| f` |
 
    The `0x2a`, `0x0b` and `0x0020` values are specific to D11 revision 42;
-   `0x54e` = `((2·x − 4) << 8) \| 2·x` with *x* = the `0x520` value.
+   `0x54e` = `((y − 4) << 8) \| y`, with *y* = `0x2a` for FIFO 7 and
+   2 × the `0x520` value for the others.
 4. Then 42 entries *i* = 0…41: `0x534` = *i*, `0x536` = min(*i* + 2, 41),
    `0x532` = min(*i* + 2, 41) + 1 − *i*, `0x530` = `0x8007 \| (i << 4)`; wait
    until bit 15 of `0x530` clears. (The proprietary driver waits for the whole
@@ -184,7 +185,9 @@ index (`byte offset >> 2`); bit 1 of the byte offset selects the low
 1. Shared memory byte `0x80` = `0x0008`, byte `0x5c` = `0x000a`.
 2. `0x100` = `0x01000000` (receive interrupt after every frame; inferred).
 3. MAC control: set `0x40000000` and `0x00020000`, clear `0x00040000` →
-   `0x44020402`.
+   `0x44020402`. The proprietary driver applies this to the value it last
+   wrote (`0x04020402` from phase 7), not to a read-back: bit 31, which the
+   microcode sets on its own, is therefore written as 0.
 4. `0x188` = `0x80000000`, `0x18c` = `0x02000000`.
 5. Interrupt reason: write `0x00004000` (clears that bit).
 6. `0x024` = `0x00010000`.
@@ -258,24 +261,39 @@ below means cores 0–2. `|=` and `&=` are read-modify-write.
    `PHY[0x408]` = *c*, `PHY[0x417]` = 0, `PHY[0x416]` = `0x000d`,
    `PHY[0x728]` = *o* `& 0x7e7f`, `PHY[0x720]` |= `0x0180`.
 3. Reset pulse: `PHY[0x408]` = *c*, then *c* `| 1`, wait 1 µs, then *c*.
-4. Power-up defaults for radio revision 4, written in this order:
+4. Power-up defaults for radio revision 4, written in this order (24
+   writes; the trace shows a posted-write flush read before `0x885`, which
+   is not part of the sequence):
 
-   | Register | Value | Register | Value |
-   |---|---|---|---|
-   | `0x63a` | `0x0000` | `0x115` | `0x3337` |
-   | `0x63d` | `0x000f` | `0x117` | `0x1337` |
-   | `0x645` | `0x3000` | `0x718` | `0x7777` |
-   | `0x646` | `0x0303` | `0x71c` | `0x1000` |
-   | `0x647` | `0x36e2` | `0x726` | `0x0100` |
-   | `0x649` | `0x6000` | `0x727` | `0x0002` |
-   | `0x64a` | `0x0003` | `0x761` | `0x0100` |
-   | `0x65e` | `0x0ff4` | `0x407` | `0x8382` |
-   | `0x666` | `0x0b2d` | `0x55e` | `0x0020` |
-   | `0x667` | `0x03ff` | | |
+   | # | Register | Value |
+   |---|---|---|
+   | 1 | `0x63a` | `0x0000` |
+   | 2 | `0x63d` | `0x000f` |
+   | 3 | `0x645` | `0x3000` |
+   | 4 | `0x646` | `0x0303` |
+   | 5 | `0x647` | `0x36e2` |
+   | 6 | `0x649` | `0x6000` |
+   | 7 | `0x64a` | `0x0003` |
+   | 8 | `0x65e` | `0x0ff4` |
+   | 9 | `0x666` | `0x0b2d` |
+   | 10 | `0x667` | `0x03ff` |
+   | 11 | `0x115` | `0x3337` |
+   | 12 | `0x117` | `0x1337` |
+   | 13 | `0x718` | `0x7777` |
+   | 14 | `0x71c` | `0x1000` |
+   | 15 | `0x726` | `0x0100` |
+   | 16 | `0x727` | `0x0002` |
+   | 17 | `0x761` | `0x0100` |
+   | 18 | `0x407` | `0x8382` |
+   | 19 | `0x55e` | `0x0020` |
+   | 20 | `0x885` | `0x0700` |
+   | 21 | `0x8e9` | `0x01ce` |
+   | 22 | `0x8ea` | `0x00ff` |
+   | 23 | `0x8ec` | `0x06ff` |
+   | 24 | `0x972` | `0x0600` |
 
-5. Board-specific: `0x885` = `0x0700`, `0x8e9` = `0x01ce`, `0x8ea` = `0x00ff`,
-   `0x8ec` = `0x06ff`, `0x972` = `0x0600` (observed right after the table;
-   source todo).
+5. If board flag bit 1 is set (SPROM, todo): `radio[0x8ea]` |= `0x0100`.
+   Not set on the MacBookPro11,1.
 6. `radio[0x96b]` |= `0x0800`, `|= 0x4000`; `radio[0x96c]` |= `0x0800`;
    `radio[0x96b]` |= `0x8000`, `|= 0x1000`, `|= 0x0004`
    (→ `0xd804`).
@@ -335,7 +353,19 @@ The constant `0xc1` and the table above are for radio revision 4; for other
 revisions the proprietary driver uses `0xa0`, or `0x9e` with a 37.4 MHz
 crystal and different `0x412` values (`0x22d`, `0x0f0`, `0x10a`).
 
-### 9e. End
+### 9e. Radio power-down
+
+The radio-off path of the same function, used before a reset or on unload:
+
+1. `PHY[B|0x73e]` = `0x1c00`, `PHY[B|0x739]` = 0, `PHY[B|0x73a]` = 0,
+   `PHY[B|0x725]` = `0x1fff`, `PHY[B|0x729]` = 0, `PHY[B|0x721]` = `0xffff`,
+   `PHY[B|0x728]` = 0, `PHY[B|0x720]` = `0x03ff` (`B` = broadcast bit
+   `0x1000`, see [phy-init.md](phy-init.md)).
+2. `PHY[0x408]` &= ~`0x0002`; `PHY[0x417]` = 0; `PHY[0x416]` = `0x0001`.
+
+The trace shows this exact sequence during attach, before phase 7.
+
+### 9f. End
 
 The trace continues with `PHY[0x1b0]` |= `0x8000` and PMU regulator control
 register 0 bits 20–24 = 2, which are steps 1–2 of the AC-PHY initialisation
