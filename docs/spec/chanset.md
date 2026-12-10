@@ -599,6 +599,14 @@ Table 7 entries `0x440`, `0x442`, `0x444` read back as 0 after being
 written; the proprietary driver also reads 0 there, so they are probably
 write-only.
 
+Second run (2026-12-10, whole sequence through step 6): the checked values
+of steps 5.8–5.17 match the trace as well: `PHY[0x6f9/0x8f9/0xaf9/0x16c]`,
+gain tables `0x44`, `0x64`, `0x0b`, `PHY[0x6dc/0x8dd/0x6df/0x6e1/0x6e5/0x6ee]`,
+table 7 `0xfa`, radio `0x245`/`0x22c`, `PHY[0x304/0x324/0x299]`, table 7
+`0x100/0x103/0x106`, table `0x0c` `0x73`, `PHY[0x070]` = `0xe100`,
+`PHY[0x641]` = `0x7f18`; the radio calibration poll completes on the first
+poll on all cores.
+
 ## RX gain stages (step 5.8)
 
 Board values per core *c* (SROM; 2.4 GHz):
@@ -782,7 +790,9 @@ Purpose unknown; Broadcom runs it after every bandwidth change.
    the inverted values of radio `0x136…0x143` to `0x128…0x135` (same
    order); radio `0x8ea` bit 7 = 0.
 
-Observed: radio `0x121` `0x2000` → `0x3000`, radio `0x122` `0x5830`, radio
+Observed: radio `0x121` `0x2000` → `0x3000`, radio `0x122` `0x5830` (bits
+4–11 are hardware state, never written by wl: `0x5030` on a later channel,
+`0x5800` with our driver), radio
 `0x144` reads `0x0003` on the first poll.
 
 ## TX gain by index (step 5.12)

@@ -1423,7 +1423,7 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		 bcm4360_phy_read(dev, 0x304), bcm4360_phy_read(dev, 0x324),
 		 bcm4360_phy_read(dev, 0x299));
 	dev_info(&dev->pdev->dev,
-		 "txidx (trace): tbl7[0x100/0x103/0x106] %04x/%04x/%04x (ff00/07cf/00a7) tbl0c[0x73] %04x (003f) phy[0x070/0x1641] %04x/%04x (e100/7f18) radio[0x122/0x144] %04x/%04x (5830/0003)\n",
+		 "txidx (trace): tbl7[0x100/0x103/0x106] %04x/%04x/%04x (ff00/07cf/00a7) tbl0c[0x73] %04x (003f) phy[0x070/0x1641] %04x/%04x (e100/7f18) radio[0x122/0x144] %04x/%04x (58x0, hw state/0003)\n",
 		 bcm4360_phy_table_read16(dev, TBL_AFE, 0x100),
 		 bcm4360_phy_table_read16(dev, TBL_AFE, 0x103),
 		 bcm4360_phy_table_read16(dev, TBL_AFE, 0x106),
