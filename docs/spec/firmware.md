@@ -10,6 +10,11 @@ not work without it, and the microcode is Broadcom's copyrighted binary.
 | Microcode | 43 400 bytes | Uploaded to microcode memory in bring-up phase 7 |
 | Initial values | 4 888 bytes | Shared-memory/register defaults written after the microcode |
 | Band-specific initial values | 592 bytes | Written on band changes |
+| AC-PHY initial tables (`acphy-tables-rev0.bin`) | 7 324 bytes | PHY init step 3 ([phy-tables.md](phy-tables.md)) |
+| 2069 rev 4 channel tuning records (`chan-tuning-2069r4.bin`) | 8 932 bytes | Channel set ([radio-2069-tuning.md](radio-2069-tuning.md)) |
+
+The two data files are not firmware in the strict sense, but Broadcom's
+tables; they are handled the same way.
 
 The proprietary driver for this chip carries these images. All three were
 confirmed byte for byte against the mmiotrace: the microcode upload
@@ -47,8 +52,10 @@ shared-memory control/data registers) and fills the template RAM.
 
 `tools/bcm4360-fwcutter.py` reads the images from `wlc_hybrid.o_shipped`
 (broadcom-wl 6.30.223.271) or an uncompressed `wl.ko` built from it, verifies
-their SHA-256 checksums and writes `ucode42.bin`, `initvals42.bin` and
-`bsinitvals42.bin`:
+their SHA-256 checksums and writes `ucode42.bin`, `initvals42.bin`,
+`bsinitvals42.bin`, `chan-tuning-2069r4.bin` and `acphy-tables-rev0.bin`
+(the last one assembled from the driver's table list, format in
+[phy-tables.md](phy-tables.md)):
 
 ```sh
 tools/bcm4360-fwcutter.py -o firmware

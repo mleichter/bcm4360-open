@@ -1,0 +1,75 @@
+# AC-PHY tables
+
+PHY tables are written and read through PHY registers (protocol in
+[register-access.md](register-access.md#phy-tables)). This page lists which
+tables the PHY initialisation loads and defines the file the driver loads
+them from. The table **contents** are not part of this repository: like the
+microcode they are extracted from the user's own copy of the proprietary
+driver by `tools/bcm4360-fwcutter.py` ([firmware.md](firmware.md)).
+
+## Initial table set, phyrev 0 and 1
+
+Loaded in step 3 of the PHY initialisation ([phy-init.md](phy-init.md)), in
+this order, each from start offset 0. "Source" is the symbol the extraction
+tool reads; per-core tables exist three times with table IDs `0x40` apart
+(core 0, 1, 2).
+
+| # | Table ID | Width | Entries | Source (proprietary driver) |
+|---|---|---|---|---|
+| 1 | `0x01` | 16 | 128 | `acphy_mcs_tbl_rev0` |
+| 2 | `0x02` | 8 | 38 | `acphy_tx_evm_tbl_rev0` |
+| 3 | `0x04` | 8 | 256 | `acphy_rx_evm_shaping_tbl_rev0` |
+| 4 | `0x03` | 32 | 256 | `acphy_noise_shaping_tbl_rev0` |
+| 5 | `0x05` | 32 | 22 | `acphy_phasetrack_tbl_rev0` |
+| 6–8 | `0x40`/`0x60`/`0x80` | 16 | 128 | `acphy_est_pwr_lut_core{0,1,2}_rev0` |
+| 9–11 | `0x41`/`0x61`/`0x81` | 32 | 128 | `acphy_iq_lut_core{0,0,2}_rev0` (see note) |
+| 12–14 | `0x42`/`0x62`/`0x82` | 16 | 128 | `acphy_loft_lut_core{0,1,2}_rev0` |
+| 15–17 | `0x40`/`0x60`/`0x80` | 16 | 128 | `acphy_papd_comp_rfpwr_tbl_core{0,1,2}_rev0` |
+| 18–20 | `0x47`/`0x67`/`0x87` | 32 | 64 | `acphy_papd_comp_epsilon_tbl_core{0,1,2}_rev0` |
+| 21–23 | `0x48`/`0x68`/`0x88` | 32 | 64 | `acphy_papd_cal_scalars_tbl_core{0,1,2}_rev0` |
+
+Notes:
+
+- Entries 6–8 and 15–17 write the same table IDs; the second write wins.
+  Both are kept so that the write sequence matches the trace.
+- Entry 10 (core 1) uses the core 0 data in the proprietary driver's list.
+  Reproduced as is.
+- 8-bit entries are written as 16-bit values to `PHY[0x00f]`.
+
+**Verified:** all 23 tables of the extracted file match the table writes in
+the trace value for value, in this order.
+
+Separate table lists exist for phyrev 2/5, 3 and 6; they are not needed for
+the BCM4360 in the MacBookPro11,1 and not extracted yet.
+
+## File format `acphy-tables-rev0.bin`
+
+Little-endian throughout.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | magic `0x54504341` (`"ACPT"`) |
+| 4 | 4 | number of tables *n* |
+| 8 | … | *n* table records |
+
+Table record:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | table ID |
+| 2 | 2 | entry width in bits (8, 16 or 32) |
+| 4 | 4 | start offset (entry index) |
+| 8 | 4 | number of entries *m* |
+| 12 | *m* × width/8 | entries |
+| … | 0–3 | zero padding to a multiple of 4 bytes |
+
+The driver must check the magic, that every record lies inside the file,
+that widths are 8/16/32 and that table IDs fit in 16 bits.
+
+## Channel tuning records `chan-tuning-2069r4.bin`
+
+77 records of 58 little-endian 16-bit words, format in
+[radio-2069-tuning.md](radio-2069-tuning.md#per-channel-tuning-record).
+Order: channels 184–216 (4.9 GHz, 13 records), 34–165 (5 GHz, 50 records),
+1–14 (2.4 GHz, 14 records). **Verified:** the record for channel 1 matches
+all 50 radio writes of the traced channel set.

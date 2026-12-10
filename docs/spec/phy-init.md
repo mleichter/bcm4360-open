@@ -38,6 +38,13 @@ reads back from all three per-core registers.
    feature (then a microcode shared-memory word is cleared; offset and details
    todo).
 
+Observed on the MacBookPro11,1: step 1 leaves `PHY[0x1b0]` at `0xa6eb`
+(bit 15 already set); step 2 writes 2 into PMU regulator control register 0
+bits 20–24 (ChipCommon `0x658` = 0, `0x65c` = `0x00200000`); step 3 writes
+ChipCommon `0x06c` = 0. Before step 2 the trace also shows shared memory
+bytes `0x32` = `0x0032`, `0x180` = `0x0527`, `0x182` = `0x01f4`, `0x184` =
+`0x0000` (source todo).
+
 ### 2. Register defaults
 
 1. If phyrev ≠ 3: `PHY[0x410]` = `0x0077`.
@@ -57,7 +64,8 @@ reads back from all three per-core registers.
 1. Remember `PHY[0x19e]` bit 1, then set it.
 2. Load the revision-specific set of initial PHY tables with the table-write
    protocol (see register-access.md). Separate sets exist for phyrev 0/1,
-   2/5, 3 and 6. Their content is out of scope for now (clean-room rule 3).
+   2/5, 3 and 6. The phyrev 0/1 set and its file format:
+   [phy-tables.md](phy-tables.md).
 3. Restore `PHY[0x19e]` bit 1.
 
 ### 4. TSSI-related defaults

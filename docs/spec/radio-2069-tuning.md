@@ -34,8 +34,10 @@ registers. Each channel has a record of 58 16-bit words:
 Register numbers with bit `0x800` set address a second register bank (meaning
 of the bit to be confirmed).
 
-The per-channel values themselves are **not** part of this specification yet;
-see clean-room rule 3.
+The per-channel values are not part of this specification. The driver
+loads them from `chan-tuning-2069r4.bin`, extracted from the user's own copy
+of the proprietary driver ([firmware.md](firmware.md),
+[phy-tables.md](phy-tables.md#channel-tuning-records-chan-tuning-2069r4bin)).
 
 ## Fixed adjustments after the tuning record (radio revisions 3–8)
 

@@ -5,12 +5,13 @@ Work in progress. Each file documents one hardware area.
 | File | Area | Status |
 |---|---|---|
 | [hardware.md](hardware.md) | Chip, core and PHY/radio revisions observed on hardware | measured |
-| [bring-up.md](bring-up.md) | From PCI probe to PHY init: phases | outline |
+| [bring-up.md](bring-up.md) | From PCI probe to PHY init: phases 1–9 | draft, verified on hardware |
 | [firmware.md](firmware.md) | Microcode and initial values; firmware policy | draft |
 | [chanspec.md](chanspec.md) | Channel specification word | draft |
 | [radio-2069-tuning.md](radio-2069-tuning.md) | Tuning the 2069 radio to a channel | draft, partial |
 | [register-access.md](register-access.md) | PHY, radio and PHY-table access over MMIO | draft |
 | [phy-init.md](phy-init.md) | AC-PHY initialisation sequence | draft |
+| [phy-tables.md](phy-tables.md) | PHY table sets and their file format | draft, verified against trace |
 
 Conventions: register numbers in hex. "PHY reg" means the AC-PHY register space,
 "radio reg" the 2069 radio register space; both are reached indirectly (see

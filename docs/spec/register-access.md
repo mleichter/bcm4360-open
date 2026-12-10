@@ -82,5 +82,9 @@ entry:
 | 48 bit | `PHY[0x011]` = word 0, then words 1 and 2 as plain 16-bit writes to the PHY data register (`0x3fe`), which still points at `0x011` |
 | 60/64 bit | like 48 bit with four 16-bit words, low word first (order of the first word assumed, to be confirmed) |
 
+Read sequence: `PHY[0x00d]` = table ID, `PHY[0x00e]` = offset, then read
+`PHY[0x00f]` (16-bit entries; observed in the trace). Reads of wider entries:
+todo.
+
 The table ID and entry width come from the table definition; IDs used so far:
 table 3 (32-bit, one entry per core) during channel set.

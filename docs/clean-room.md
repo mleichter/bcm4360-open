@@ -22,3 +22,15 @@ The driver must be an independent implementation. To keep it that way:
 Note: the initial specification work was done by the same person (assisted by
 an AI tool) who will write the first driver code, so the separation is a
 process discipline rather than two separate teams.
+
+## Decisions under rule 3
+
+- **2026-12-10, PHY tables and channel tuning records.** The initial AC-PHY
+  tables and the 2069 radio's per-channel tuning records are Broadcom data
+  and stay out of the repository. They are treated like the microcode: the
+  extraction tool reads them from the user's own copy of the proprietary
+  driver at install time and checks them against SHA-256 checksums. The
+  specification documents their layout, order and use
+  ([spec/phy-tables.md](spec/phy-tables.md)); the symbol names the tool
+  needs to locate them are listed there and are the only Broadcom
+  identifiers involved.
