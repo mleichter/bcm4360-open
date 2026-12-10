@@ -1134,6 +1134,101 @@ static void desense_defaults(struct bcm4360_dev *dev)
 	bcm4360_phy_mod(dev, 0x19e, 0x0002, g8);
 }
 
+/* --- chanset.md "Radio calibration poll" (step 5.11) --- */
+
+static void radio_cal_poll(struct bcm4360_dev *dev, u8 rrev)
+{
+	int c, i;
+
+	radio_set_bits(dev, 0x8ea, 0x0080, true);
+	for (c = 0; c < BCM4360_RF_CORES; c++) {
+		u16 s739 = bcm4360_phy_read(dev, phy_core(0x739, c));
+		u16 s73a = bcm4360_phy_read(dev, phy_core(0x73a, c));
+		u16 s725 = bcm4360_phy_read(dev, phy_core(0x725, c));
+		u16 r;
+
+		phy_set(dev, phy_core(0x739, c), 0x0080);
+		phy_set(dev, phy_core(0x725, c), 0x0004);
+		bcm4360_radio_mod(dev, RADIO_CORE(0x121, c), 0x1000, 0);
+		udelay(100);
+		bcm4360_radio_mod(dev, RADIO_CORE(0x121, c), 0x1000, 0x1000);
+		r = bcm4360_radio_read(dev, RADIO_CORE(0x122, c));
+		bcm4360_radio_write(dev, RADIO_CORE(0x122, c), r | 0x000f);
+		for (i = 0; i < 10; i++) {
+			udelay(10);
+			if ((bcm4360_radio_read(dev, RADIO_CORE(0x144, c)) & 3) == 3)
+				break;
+		}
+		if (i == 10)
+			dev_warn(&dev->pdev->dev, "radio cal poll: core %d timed out\n", c);
+		bcm4360_radio_write(dev, RADIO_CORE(0x122, c), r & 0xfff0);
+		bcm4360_phy_write(dev, phy_core(0x725, c), s725);
+		bcm4360_phy_write(dev, phy_core(0x739, c), s739);
+		bcm4360_phy_write(dev, phy_core(0x73a, c), s73a);
+	}
+	radio_set_bits(dev, 0x8ea, 0x0080, false);
+
+	if (rrev < 4) {
+		radio_set_bits(dev, 0x8ea, 0x0080, true);
+		for (c = 0; c < BCM4360_RF_CORES; c++) {
+			bcm4360_radio_mod(dev, RADIO_CORE(0x15f, c), 0x0030, 0x0030);
+			for (i = 0; i < 14; i++)
+				bcm4360_radio_write(dev, RADIO_CORE(0x135 - i, c),
+					~bcm4360_radio_read(dev, RADIO_CORE(0x143 - i, c)));
+		}
+		radio_set_bits(dev, 0x8ea, 0x0080, false);
+	}
+}
+
+/* --- chanset.md "TX gain by index" (step 5.12) --- */
+
+#define TBL_TXGAIN	0x20
+
+static void tx_gain_by_index(struct bcm4360_dev *dev)
+{
+	u16 g8, w0, w1, w2;
+	int c;
+
+	g8 = bcm4360_phy_read(dev, 0x19e);
+	phy_set(dev, 0x19e, 0x0002);
+	for (c = 0; c < BCM4360_RF_CORES; c++) {
+		bcm4360_phy_write(dev, 0x00d, TBL_TXGAIN);
+		bcm4360_phy_write(dev, 0x00e, dev->tx_idx[c]);
+		w0 = bcm4360_phy_read(dev, 0x011);
+		w1 = bcm4360_phy_read(dev, 0x011);
+		w2 = bcm4360_phy_read(dev, 0x011);
+		bcm4360_phy_table_write16(dev, TBL_AFE, 0x100 + c, (w1 & 0xff) << 8 | w0 >> 8);
+		bcm4360_phy_table_write16(dev, TBL_AFE, 0x103 + c, (w2 & 0xff) << 8 | w1 >> 8);
+		bcm4360_phy_table_write16(dev, TBL_AFE, 0x106 + c, w2 >> 8);
+		bcm4360_phy_table_write16(dev, TBL_TXIQLO, 0x63 + 4 * c, w0 & 0xff);
+		bcm4360_phy_table_write16(dev, TBL_TXIQLO, 0x73 + 4 * c, w0 & 0xff);
+	}
+	bcm4360_phy_mod(dev, 0x19e, 0x0002, g8);
+}
+
+/* --- chanset.md steps 5.13-5.15 --- */
+
+#define TSSI_VIS_MBP	0x18	/* step 5.14, board type dependent (todo: SROM) */
+
+static void tx_power_ctrl(struct bcm4360_dev *dev)
+{
+	s8 saved[BCM4360_RF_CORES];
+	int c;
+
+	for (c = 0; c < BCM4360_RF_CORES; c++)
+		saved[c] = -128;
+	if ((bcm4360_phy_read(dev, 0x070) & 0xe000) == 0xe000)
+		for (c = 0; c < BCM4360_RF_CORES; c++)
+			saved[c] = (bcm4360_phy_read(dev, phy_core(0x640, c)) >> 8) & 0x7f;
+	bcm4360_phy_mod(dev, 0x070, 0xe000, 0);
+	bcm4360_phy_write(dev, PHY_BCAST | 0x641, 0x7f00 + TSSI_VIS_MBP);
+	/* wl runs with hardware TX power control on */
+	bcm4360_phy_mod(dev, 0x070, 0xe000, 0xe000);
+	for (c = 0; c < BCM4360_RF_CORES; c++)
+		if (saved[c] != -128)
+			bcm4360_phy_mod(dev, phy_core(0x644, c), 0x007f, saved[c]);
+}
+
 static int chan_fw_get(struct bcm4360_dev *dev, struct chan_fw *f)
 {
 	struct device *d = &dev->pdev->dev;
@@ -1271,7 +1366,17 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 	rx_gain_stages(dev, init || band_chg || bw_chg);
 	clip_detectors(dev);
 	desense_defaults(dev);
-	/* todo: chanset.md step 5.11 */
+	if (init || bw_chg) {
+		reset_cca(dev);
+		udelay(1);
+		radio_cal_poll(dev, rrev);
+	}
+	if (init)
+		memset(dev->tx_idx, 64, sizeof(dev->tx_idx));
+	tx_gain_by_index(dev);
+	tx_power_ctrl(dev);
+	/* step 5.16: all three cores in use, nothing to do */
+	reset_cca(dev);
 
 	/* 6. release */
 	crs_release(dev);
@@ -1317,6 +1422,14 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		 bcm4360_radio_read(dev, RADIO_CORE(0x02c, 1)),
 		 bcm4360_phy_read(dev, 0x304), bcm4360_phy_read(dev, 0x324),
 		 bcm4360_phy_read(dev, 0x299));
+	dev_info(&dev->pdev->dev,
+		 "txidx (trace): tbl7[0x100/0x103/0x106] %04x/%04x/%04x (ff00/07cf/00a7) tbl0c[0x73] %04x (003f) phy[0x070/0x1641] %04x/%04x (e100/7f18) radio[0x122/0x144] %04x/%04x (5830/0003)\n",
+		 bcm4360_phy_table_read16(dev, TBL_AFE, 0x100),
+		 bcm4360_phy_table_read16(dev, TBL_AFE, 0x103),
+		 bcm4360_phy_table_read16(dev, TBL_AFE, 0x106),
+		 bcm4360_phy_table_read16(dev, TBL_TXIQLO, 0x73),
+		 bcm4360_phy_read(dev, 0x070), bcm4360_phy_read(dev, 0x641),
+		 bcm4360_radio_read(dev, 0x122), bcm4360_radio_read(dev, 0x144));
 	dev_info(&dev->pdev->dev,
 		 "chan (trace): phy[0x19a/0x1603/0x371/0x324/0x0ec] %04x/%04x/%04x/%04x/%04x (cccd/91c3/03c9/3636/0b54) tbl7[0x3cd] %04x (02d3)\n",
 		 bcm4360_phy_read(dev, 0x19a), bcm4360_phy_read(dev, 0x603),

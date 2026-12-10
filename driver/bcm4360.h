@@ -187,6 +187,7 @@ struct bcm4360_dev {
 	u8 rc_cap;		/* RC calibration pass 2 */
 	u16 chanspec;		/* current channel (chanspec.md) */
 	unsigned int crs_hold;	/* carrier-search hold count (chanset.md) */
+	u8 tx_idx[BCM4360_RF_CORES];	/* TX gain index per core (chanset.md 5.12) */
 };
 
 /* bus.c: backplane access through the BAR0 window, enumeration ROM */

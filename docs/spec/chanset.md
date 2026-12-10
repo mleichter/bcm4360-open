@@ -128,9 +128,27 @@ change nothing.
 8. **RX gain stages** (section below).
 9. **Clip detectors** (section below).
 10. **Desense defaults** (section below).
-11. Further steps (todo, in this order): reset CCA and a band-specific fix, TX power per core,
-   TSSI visibility threshold (written to `PHY[B|0x641]`, observed `0x7f18`
-   on channel 1), RX core state, RX gain error.
+11. **Only on init or bandwidth change:** Reset CCA, wait 1 µs, then the
+    radio calibration poll (section below).
+12. **TX gain by index** for every core (section below).
+13. Disable hardware TX power control: `PHY[0x070]` bits 13–15 = 0 (if
+    they were all set before, first save each core's current index
+    `PHY[0x640]` (+core offset) bits 8–14).
+14. `PHY[B|0x641]` = `0x7f00` + *v*, *v* = TSSI visibility threshold:
+    phyrev < 2: `0x26` on boards whose FEM type is `0x203`; BCM4360 boards
+    of type `0x137`/`0x117`: `0x14`; of type `0x134`/`0x112` on channels
+    above 148: `0x16`; otherwise `0x18` (MacBookPro11,1: `0x18`). phyrev
+    3: `0x1c`; later revisions `0x80`.
+15. Restore the TX power control mode in effect before step 13 (wl:
+    hardware control on): `PHY[0x070]` bits 13–15 = 7; for each core with
+    a saved index from step 13, `PHY[0x644]` (+core offset) bits 0–6 =
+    that index.
+16. If the RX core mask differs from `(1 << (PHY[0x00b] & 7)) − 1` or
+    from the TX core mask: set the RX core state (todo; not on this board
+    with all three cores).
+17. Reset CCA.
+18. (Software only: RX gain error per core, from the SROM RX gain error
+    value and split(*c*, `0x45`, 0) of step 5.9.)
 
 ### 6. Release
 
@@ -743,6 +761,46 @@ and restored):
 2. `PHY[0x304]`, `[0x307]`, `[0x30a]`, `[0x30d]` = `0x4e51` (with
    desense: `0x5f62`).
 3. 2.4 GHz only: `PHY[0x299]` = `0x4477`, `PHY[0x3c1]` = `0x0010`.
+
+## Radio calibration poll (step 5.11)
+
+Purpose unknown; Broadcom runs it after every bandwidth change.
+
+1. Radio `0x8ea` bit 7 = 1.
+2. For each core *c* (core offset +0x200·c for PHY, radio core *c*):
+   1. Save `PHY[0x739]`, `PHY[0x73a]`, `PHY[0x725]`.
+   2. `PHY[0x739]` bit 7 = 1; `PHY[0x725]` bit 2 = 1.
+   3. Radio `0x121` bit 12 = 0; wait 100 µs; bit 12 = 1.
+   4. *r* = radio `0x122`; radio `0x122` = *r* `| 0x000f`.
+   5. Up to 10 times: wait 10 µs, stop when radio `0x144` bits 0 and 1
+      are both set.
+   6. Radio `0x122` = *r* `& 0xfff0`; restore `PHY[0x725]`, `PHY[0x739]`,
+      `PHY[0x73a]`.
+3. Radio `0x8ea` bit 7 = 0.
+4. Radio revision < 4 only (not the MacBookPro11,1, rev 4): radio
+   `0x8ea` bit 7 = 1; per core set radio `0x15f` bits 4 and 5, then copy
+   the inverted values of radio `0x136…0x143` to `0x128…0x135` (same
+   order); radio `0x8ea` bit 7 = 0.
+
+Observed: radio `0x121` `0x2000` → `0x3000`, radio `0x122` `0x5830`, radio
+`0x144` reads `0x0003` on the first poll.
+
+## TX gain by index (step 5.12)
+
+Each core keeps a current TX gain index *i*[c] (wl's value on the first
+channel set: 64). With `PHY[0x19e]` bit 1 set (restored afterwards), for
+each core *c*:
+
+1. Read entry *i*[c] of table `0x20` (48 bit, words *w0*, *w1*, *w2*;
+   written in step 5.3).
+2. Table 7 (16 bit): entry `0x100` + *c* = (*w1* & `0xff`) << 8 | *w0* >> 8;
+   entry `0x103` + *c* = (*w2* & `0xff`) << 8 | *w1* >> 8; entry `0x106` +
+   *c* = *w2* >> 8.
+3. Table `0x0c` (16 bit): entries `0x63` + 4*c* and `0x73` + 4*c* =
+   *w0* & `0xff` (baseband multiplier).
+
+Observed on channel 1, index 64: words (`0x003f`, `0xcfff`, `0xa707`) →
+table 7 `0xff00`, `0x07cf`, `0x00a7`; table `0x0c` `0x003f`.
 
 ## Open points
 
