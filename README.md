@@ -49,8 +49,12 @@ See [docs/spec/firmware.md](docs/spec/firmware.md).
 make -C driver
 ```
 
-Do not load the module on a machine where `wl` drives the card, and do not load
-it at all yet: it does nothing useful.
+The module is a bring-up tool, not a usable driver yet: it cannot connect to
+a network. Its `stage` parameter selects how far it takes the hardware
+(see the comment at the top of `driver/main.c` and
+[docs/spec/bring-up.md](docs/spec/bring-up.md)); `tools/hwtest.sh` swaps it in
+for `wl` for a few seconds and records the kernel log. Never load it while
+`wl` drives the card.
 
 ## License
 

@@ -1,0 +1,238 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * bcm4360: open driver for the Broadcom BCM4360 802.11ac chip.
+ * Shared definitions. All register facts come from docs/spec.
+ */
+#ifndef BCM4360_H
+#define BCM4360_H
+
+#include <linux/bcma/bcma.h>
+#include <linux/bcma/bcma_driver_chipcommon.h>
+#include <linux/bcma/bcma_regs.h>
+#include <linux/pci.h>
+#include <linux/types.h>
+
+/* --- firmware (spec: firmware.md) --- */
+#define BCM4360_FW_UCODE	"bcm4360-open/ucode42.bin"
+#define BCM4360_FW_INITVALS	"bcm4360-open/initvals42.bin"
+#define BCM4360_FW_BSINITVALS	"bcm4360-open/bsinitvals42.bin"
+#define BCM4360_UCODE_SIZE	43400
+
+/* --- backplane and enumeration ROM (spec: bring-up.md phases 1-3) --- */
+#define BCM4360_ENUM_BASE	0x18000000	/* ChipCommon on the backplane */
+#define BCM4360_WIN_MASK	(~(u32)(BCMA_CORE_SIZE - 1))
+#define BCM4360_EROM_MAX	512		/* entries, sanity limit */
+#define BCM4360_MAX_CORES	16
+#define BCM4360_SPROM_OFF	0x0800		/* ChipCommon SPROM shadow */
+#define BCM4360_SPROM_WORDS	128
+#define CC_UNKNOWN_140		0x0140		/* phase 9a, meaning todo */
+#define CC_UNKNOWN_144		0x0144
+
+#define EROM_VALID		0x00000001
+#define EROM_TAG		0x0000000e
+#define EROM_TAG_CI		0x00000000
+#define EROM_TAG_MP		0x00000002
+#define EROM_TAG_ADDR		0x00000004
+#define EROM_END		0x0000000f
+#define EROM_CIA_ID(e)		(((e) >> 8) & 0xfff)
+#define EROM_CIA_MANUF(e)	(((e) >> 20) & 0xfff)
+#define EROM_CIB_REV(e)		(((e) >> 24) & 0xff)
+#define EROM_ADDR_AG32		0x00000008	/* 64-bit address follows */
+#define EROM_ADDR_SZ(e)		(((e) >> 4) & 0x3)
+#define EROM_ADDR_SZ_SZD	3		/* size descriptor follows */
+#define EROM_ADDR_TYPE(e)	(((e) >> 6) & 0x3)
+#define EROM_ADDR_TYPE_SLAVE	0
+#define EROM_ADDR_TYPE_SWRAP	2
+#define EROM_ADDR_TYPE_MWRAP	3
+#define EROM_ADDR_PORT(e)	(((e) >> 8) & 0xf)
+#define EROM_SIZE_SG32		0x00000008	/* 64-bit size follows */
+
+/* --- D11 core registers (names after b43 where it has them) --- */
+#define D11_IOCTL_PHY_CLK	0x0004
+#define D11_IOCTL_PHY_RESET	0x0008
+#define D11_IOCTL_MACPHY_CLK	0x0010
+#define D11_IOCTL_BW_20MHZ	0x0040
+#define D11_IOCTL_DAC_1		0x0100
+#define D11_IOCTL_GMODE		0x2000
+
+#define D11_DMA_TX(n)		(0x0200 + 0x40 * (n))	/* phase 8c */
+#define D11_DMA_RX		0x0220
+#define  DMA_CTL		0x00
+#define  DMA_RXPTR		0x04
+#define  DMA_ADDR_LO		0x08
+#define  DMA_ADDR_HI		0x0c
+#define  DMA_TX_CTL_INIT	0x03780040
+#define  DMA_TX_CTL_ON		0x03780841
+#define  DMA_RX_CTL_ON		0x036c0851
+#define  DMA_ADDR_HI_PCIE	0x80000000	/* inferred */
+#define D11_UNKNOWN_024		0x0024
+#define D11_UNKNOWN_100		0x0100
+#define D11_MACCTL		0x0120
+#define  MACCTL_PSM_RUN		0x00000002
+#define  MACCTL_PSM_JMP0	0x00000004
+#define  MACCTL_IHR_ENABLED	0x00000400
+#define  MACCTL_INFRA		0x00020000
+#define  MACCTL_AWAKE		0x04000000
+#define D11_IRQ_REASON		0x0128
+#define  IRQ_MAC_SUSPENDED	0x00000001
+#define D11_IRQ_MASK		0x012c
+#define D11_TMPL_ADDR		0x0130
+#define D11_TMPL_DATA		0x0134
+#define D11_HWCAP		0x015c		/* phase 8a */
+#define D11_SHM_CONTROL		0x0160
+#define D11_SHM_DATA		0x0164
+#define D11_SHM_DATA_HI		0x0166
+#define  SHM_UCODE		0x0000
+#define  SHM_SHARED		0x0001
+#define  SHM_SCRATCH		0x0002
+#define  SHM_RCMTA		0x0004
+#define  SHM_RCMTA_WORDS	128
+#define  SHM_AUTOINC_W		0x0100
+#define  SHM_AUTOINC_R		0x0200
+#define D11_UNKNOWN_188		0x0188
+#define D11_UNKNOWN_18C		0x018c
+#define D11_CLKCTLST		BCMA_CLKCTLST
+#define D11_RADIO_ADDR		0x03d8
+#define D11_RADIO_DATA		0x03da
+#define D11_PHY_VERSION		0x03e0
+#define D11_UNKNOWN_3E6		0x03e6
+#define D11_PHY_ADDR		0x03fc
+#define D11_PHY_DATA		0x03fe
+#define D11_FIFO_SEL		0x0520		/* phase 8a; names ours */
+#define D11_BUFTBL_CMD		0x0530
+#define  BUFTBL_BUSY		0x8000
+#define D11_BUFTBL_A		0x0532
+#define D11_BUFTBL_IDX		0x0534
+#define D11_BUFTBL_B		0x0536
+#define D11_BUF_CMD		0x0540
+#define D11_BUF_SIZE		0x0542
+#define D11_FIFO_COMMIT		0x0548
+#define D11_FIFO_54A		0x054a
+#define D11_FIFO_54C		0x054c
+#define D11_FIFO_54E		0x054e
+#define D11_FIFO_550		0x0550
+#define D11_MACCLK_LO		0x062e		/* phase 8d */
+#define D11_MACCLK_HI		0x0630
+#define D11_UNKNOWN_688		0x0688
+#define D11_UNKNOWN_69C		0x069c
+#define D11_PWRUP_DELAY		0x06a8
+#define D11_REG_END		0x1000		/* initvals must stay inside */
+
+/* initial-values entry (spec: firmware.md) */
+struct bcm4360_initval {
+	__le16 offset;
+	__le16 width;
+	__le32 value;
+} __packed;
+#define INITVAL_END		0xffff
+
+#define BCM4360_PSM_TIMEOUT_US	20000
+#define BCM4360_HT_TIMEOUT_US	10000
+
+/* --- DMA (phase 8c) --- */
+#define BCM4360_TX_RINGS	4
+#define BCM4360_RING_BYTES	8192	/* 512 descriptors of 16 bytes */
+#define BCM4360_DESC_BYTES	16
+
+/* --- radio (phase 9) --- */
+#define BCM4360_RF_CORES	3
+#define RADIO_CORE(r, c)	((r) | (c) << 9)
+#define PHY_BCAST		0x1000	/* write all cores (phy-init.md) */
+
+struct bcm4360_core {
+	u16 id;
+	u16 manuf;
+	u8 rev;
+	u32 base;
+	u32 wrap;
+};
+
+struct bcm4360_ring {
+	void *cpu;
+	dma_addr_t dma;
+};
+
+/* How far the bring-up got; teardown undoes it in reverse. */
+enum bcm4360_state {
+	BCM4360_DOWN,
+	BCM4360_CORE_ON,	/* phase 5: D11 core out of reset */
+	BCM4360_PSM_RUNNING,	/* phase 7: microcode running */
+	BCM4360_DMA_ON,		/* phase 8: DMA engines enabled */
+	BCM4360_RADIO_ON,	/* phase 9: radio powered */
+};
+
+struct bcm4360_dev {
+	struct pci_dev *pdev;
+	void __iomem *regs;
+	u32 saved_win;
+	u32 cur_win;
+	struct bcm4360_core cores[BCM4360_MAX_CORES];
+	int ncores;
+	struct bcm4360_core *cc;
+	struct bcm4360_core *d11;
+
+	enum bcm4360_state state;
+	u32 macctl;		/* last value written to MAC control */
+	struct bcm4360_ring tx[BCM4360_TX_RINGS];
+	struct bcm4360_ring rx;
+};
+
+/* bus.c: backplane access through the BAR0 window, enumeration ROM */
+void bcm4360_restore_window(struct bcm4360_dev *dev);
+u32 bcm4360_read32(struct bcm4360_dev *dev, u32 addr);
+u16 bcm4360_read16(struct bcm4360_dev *dev, u32 addr);
+void bcm4360_write32(struct bcm4360_dev *dev, u32 addr, u32 val);
+void bcm4360_write16(struct bcm4360_dev *dev, u32 addr, u16 val);
+int bcm4360_scan_erom(struct bcm4360_dev *dev);
+struct bcm4360_core *bcm4360_find_core(struct bcm4360_dev *dev, u16 id);
+void bcm4360_report_chipcommon(struct bcm4360_dev *dev);
+
+/* D11 core register shorthands */
+static inline u32 d11_read32(struct bcm4360_dev *dev, u16 reg)
+{
+	return bcm4360_read32(dev, dev->d11->base + reg);
+}
+
+static inline u16 d11_read16(struct bcm4360_dev *dev, u16 reg)
+{
+	return bcm4360_read16(dev, dev->d11->base + reg);
+}
+
+static inline void d11_write32(struct bcm4360_dev *dev, u16 reg, u32 val)
+{
+	bcm4360_write32(dev, dev->d11->base + reg, val);
+}
+
+static inline void d11_write16(struct bcm4360_dev *dev, u16 reg, u16 val)
+{
+	bcm4360_write16(dev, dev->d11->base + reg, val);
+}
+
+/* d11.c: phases 5-8 except DMA */
+bool bcm4360_d11_is_up(struct bcm4360_dev *dev);
+int bcm4360_d11_enable(struct bcm4360_dev *dev);
+void bcm4360_d11_disable(struct bcm4360_dev *dev);
+void bcm4360_report_d11(struct bcm4360_dev *dev, bool radio_id);
+void bcm4360_macctl_write(struct bcm4360_dev *dev, u32 val);
+u16 bcm4360_shm_read16(struct bcm4360_dev *dev, u16 routing, u16 off);
+void bcm4360_shm_write16(struct bcm4360_dev *dev, u16 routing, u16 off, u16 val);
+int bcm4360_ucode_start(struct bcm4360_dev *dev);
+void bcm4360_psm_halt(struct bcm4360_dev *dev);
+int bcm4360_mac_setup(struct bcm4360_dev *dev);
+int bcm4360_mac_finish(struct bcm4360_dev *dev);
+
+/* dma.c: phase 8c */
+int bcm4360_dma_init(struct bcm4360_dev *dev);
+void bcm4360_dma_stop(struct bcm4360_dev *dev);
+
+/* radio.c: PHY/radio access, phase 9 */
+u16 bcm4360_phy_read(struct bcm4360_dev *dev, u16 reg);
+void bcm4360_phy_write(struct bcm4360_dev *dev, u16 reg, u16 val);
+void bcm4360_phy_mod(struct bcm4360_dev *dev, u16 reg, u16 mask, u16 val);
+u16 bcm4360_radio_read(struct bcm4360_dev *dev, u16 reg);
+void bcm4360_radio_write(struct bcm4360_dev *dev, u16 reg, u16 val);
+void bcm4360_radio_mod(struct bcm4360_dev *dev, u16 reg, u16 mask, u16 val);
+int bcm4360_radio_up(struct bcm4360_dev *dev);
+void bcm4360_radio_down(struct bcm4360_dev *dev);
+
+#endif /* BCM4360_H */

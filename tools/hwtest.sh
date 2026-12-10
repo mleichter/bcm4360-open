@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Hardware test: swap wl for bcm4360.ko, capture the kernel log, swap back.
 # Usage (as root): tools/hwtest.sh "<module parameters>" [logdir]
-#   e.g. tools/hwtest.sh "" ; tools/hwtest.sh "active=1" ; tools/hwtest.sh "ucode=1"
+#   e.g. tools/hwtest.sh "" ; tools/hwtest.sh "stage=7" ; tools/hwtest.sh "stage=9"
 # WLAN is offline for a few seconds. Reconnects with NetworkManager.
 set -u
 PARAMS=${1:-}
