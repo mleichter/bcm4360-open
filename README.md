@@ -29,6 +29,19 @@ working driver for this chip is Broadcom's proprietary `wl` (broadcom-wl).
 | `docs/spec/` | Hardware specification (the only input for driver code) |
 | `docs/clean-room.md` | Rules for contributions |
 | `driver/` | Kernel module (out-of-tree for now) |
+| `tools/` | Firmware extractor, mmiotrace decoder |
+
+## Firmware
+
+The chip needs Broadcom's microcode, which cannot be distributed here. Extract
+it from your own copy of the `wl` driver:
+
+```sh
+tools/bcm4360-fwcutter.py -o firmware
+sudo install -Dm644 -t /lib/firmware/bcm4360-open firmware/*.bin
+```
+
+See [docs/spec/firmware.md](docs/spec/firmware.md).
 
 ## Building
 

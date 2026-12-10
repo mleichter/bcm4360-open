@@ -94,9 +94,10 @@ D11 registers involved:
    `0x04020402`, then poll MAC interrupt status until bit 0 is set.
 4. Template RAM: zero-fill and three 18-word templates (at `0x700`, `0x200`,
    `0x480`).
-5. Initial values: shared-memory writes (among them three batches of 36, 33
-   and 47 words) and D11 register writes. Source: most likely the
-   initial-values images (inferred, see firmware.md).
+5. Initial values: the 610 entries of the initial-values image as D11
+   register writes, later the 73 band-specific entries (confirmed, see
+   firmware.md). Shared-memory writes (batches of 36, 33 and 47 words) are
+   interleaved; their source is todo.
 
 ## Phase 8: MAC configuration and DMA (observed)
 
