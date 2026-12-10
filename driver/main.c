@@ -12,6 +12,7 @@
  *      band-specific initial values
  *   9  radio power-up, regulator start, RC calibration
  *  10  PHY initialisation up to the first channel set (phy-init.md 1-4)
+ *  11  first channel set to channel 1, as far as chanset.md specifies it
  *
  * Nothing is transmitted and no receive buffer is posted at any stage.
  */
@@ -21,7 +22,7 @@
 
 static int stage;
 module_param(stage, int, 0444);
-MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9 or 10");
+MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10 or 11");
 
 static void bcm4360_teardown(struct bcm4360_dev *dev)
 {
@@ -111,7 +112,10 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 		return 0;
 
 	/* PHY initialisation */
-	return bcm4360_phy_init_early(dev);
+	err = bcm4360_phy_init_early(dev);
+	if (err || stage < 11)
+		return err;
+	return bcm4360_chanset(dev, BCM4360_CS_2G_20(1), true);
 }
 
 static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
@@ -175,4 +179,5 @@ MODULE_FIRMWARE(BCM4360_FW_UCODE);
 MODULE_FIRMWARE(BCM4360_FW_INITVALS);
 MODULE_FIRMWARE(BCM4360_FW_BSINITVALS);
 MODULE_FIRMWARE(BCM4360_FW_PHYTABLES);
+MODULE_FIRMWARE(BCM4360_FW_TUNING);
 MODULE_LICENSE("GPL");

@@ -9,6 +9,7 @@ Work in progress. Each file documents one hardware area.
 | [firmware.md](firmware.md) | Microcode and initial values; firmware policy | draft |
 | [chanspec.md](chanspec.md) | Channel specification word | draft |
 | [radio-2069-tuning.md](radio-2069-tuning.md) | Tuning the 2069 radio to a channel | draft, partial |
+| [chanset.md](chanset.md) | Channel-set sequence (AC-PHY) | draft, partial, checked against trace |
 | [register-access.md](register-access.md) | PHY, radio and PHY-table access over MMIO | draft |
 | [phy-init.md](phy-init.md) | AC-PHY initialisation sequence | draft |
 | [phy-tables.md](phy-tables.md) | PHY table sets and their file format | draft, verified against trace |

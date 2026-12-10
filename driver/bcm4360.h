@@ -17,6 +17,7 @@
 #define BCM4360_FW_INITVALS	"bcm4360-open/initvals42.bin"
 #define BCM4360_FW_BSINITVALS	"bcm4360-open/bsinitvals42.bin"
 #define BCM4360_FW_PHYTABLES	"bcm4360-open/acphy-tables-rev0.bin"
+#define BCM4360_FW_TUNING	"bcm4360-open/chan-tuning-2069r4.bin"
 #define BCM4360_UCODE_SIZE	43400
 
 /* --- backplane and enumeration ROM (spec: bring-up.md phases 1-3) --- */
@@ -176,6 +177,9 @@ struct bcm4360_dev {
 	u32 macctl;		/* last value written to MAC control */
 	struct bcm4360_ring tx[BCM4360_TX_RINGS];
 	struct bcm4360_ring rx;
+
+	u16 chanspec;		/* current channel (chanspec.md) */
+	unsigned int crs_hold;	/* carrier-search hold count (chanset.md) */
 };
 
 /* bus.c: backplane access through the BAR0 window, enumeration ROM */
@@ -238,5 +242,9 @@ void bcm4360_radio_down(struct bcm4360_dev *dev);
 
 /* phy.c: PHY initialisation */
 int bcm4360_phy_init_early(struct bcm4360_dev *dev);
+
+/* chanset.c: channel set (chanset.md) */
+#define BCM4360_CS_2G_20(ch)	(0x1000 | (ch))
+int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init);
 
 #endif /* BCM4360_H */
