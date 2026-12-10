@@ -33,8 +33,14 @@ Two register pairs exist; the choice depends on the D11 core revision:
 Revision 22 (0x16) is an exception that uses the second pair unless the PHY
 is of an older type; irrelevant for the BCM4360.
 
-The BCM4360's D11 core revision is expected to be ≥ 24, so the `0x3d8`/`0x3da`
-pair applies. **To be confirmed** on hardware.
+The BCM4360's D11 core revision is 42, so the `0x3d8`/`0x3da` pair applies
+(confirmed on hardware).
+
+## PHY version register
+
+D11 offset `0x3e0` (16 bit, read-only) returns the PHY version, the same value
+as `PHY[0x000]`: bits 12–15 analog revision, bits 8–11 PHY type (11 = AC-PHY),
+bits 0–7 PHY revision.
 
 - **Write:** 16-bit write of `reg` to the address register, then 16-bit write
   of the value to the data register.

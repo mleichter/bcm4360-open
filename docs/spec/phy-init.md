@@ -9,18 +9,20 @@ Notation:
 - `PHY[r]` is a PHY register, `radio[r]` a radio register
   (see [register-access.md](register-access.md)).
 - `|=`, `&=` and "bits a–b = v" are read-modify-write.
-- **phyrev** is the AC-PHY revision. Where the driver reads it from is still to
-  be confirmed. Branches for other revisions are listed because the BCM4360's
-  value is not yet known.
+- **phyrev** is the AC-PHY revision: low byte of the PHY version register
+  (D11 offset `0x3e0`). The MacBookPro11,1 has **phyrev 1** (see
+  [hardware.md](hardware.md)); branches for other revisions are kept for other
+  BCM4360 boards.
 - **cores** are the RF chains (up to 3 on the BCM4360). Per-core PHY registers
   sit at `0x6xx` (core 0), `0x8xx` (core 1) and `0xaxx` (core 2).
 
-## Broadcast bit (hypothesis)
+## Broadcast bit
 
 On BCM4352/BCM4360 several registers are written with bit `0x1000` added
 (`PHY[0x1725]` instead of `PHY[0x725]`), but read without it. Most likely the
 bit writes all cores at once, with reads returning core 0. It is written as
-`PHY[B|0x725]` below. **To be confirmed** on hardware.
+`PHY[B|0x725]` below. **Confirmed** on hardware: a write to `PHY[0x1645]`
+reads back from all three per-core registers.
 
 ## Sequence
 
@@ -104,7 +106,6 @@ Skipped while calibration or scan is in progress (exact flags todo).
 
 ## Open points
 
-- Where phyrev comes from, and its value on the BCM4360.
 - What "carrier search hold" does at register level.
 - Idle TSSI measurement method and the two preparation steps.
 - MAC host flags and microcode shared memory (belong to a MAC spec).

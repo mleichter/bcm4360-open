@@ -4,6 +4,7 @@ Work in progress. Each file documents one hardware area.
 
 | File | Area | Status |
 |---|---|---|
+| [hardware.md](hardware.md) | Chip, core and PHY/radio revisions observed on hardware | measured |
 | [chanspec.md](chanspec.md) | Channel specification word | draft |
 | [radio-2069-tuning.md](radio-2069-tuning.md) | Tuning the 2069 radio to a channel | draft, partial |
 | [register-access.md](register-access.md) | PHY, radio and PHY-table access over MMIO | draft |

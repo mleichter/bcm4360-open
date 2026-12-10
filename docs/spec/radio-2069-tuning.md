@@ -1,7 +1,9 @@
 # Tuning the 2069 radio
 
 The BCM4360 pairs the AC-PHY with a radio identified as 2069. Several radio
-revisions exist; which one the MacBookPro11,1 carries is **not yet known**.
+revisions exist; the MacBookPro11,1 carries **revision 4** (read from
+`radio[0x000]`, confirmed by matching all traced tunings; see
+[hardware.md](hardware.md)). The radio ID `0x2069` is in `radio[0x001]`.
 
 ## Per-channel tuning record
 

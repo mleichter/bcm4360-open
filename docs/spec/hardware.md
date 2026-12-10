@@ -1,0 +1,60 @@
+# Hardware facts (MacBookPro11,1)
+
+Observed with `mmiotrace` while the proprietary driver loaded and associated
+(2026-12-10). Raw traces are not published: they contain the MAC address and
+possibly key material.
+
+## PCI
+
+| Item | Value |
+|---|---|
+| PCI ID | `14e4:43a0` (subsystem `106b:0112`, Apple) |
+| BAR0 | 32 KiB; the driver maps 16 KiB of it. All register traffic goes here |
+| BAR2 | 2 MiB; mapped but not accessed during load and association |
+
+BAR0 layout as used: `0x0000–0x0fff` core window (selected through PCI config
+space, not visible in the trace), `0x1000`, `0x2000` and `0x3000` other windows
+(rarely used, contents todo).
+
+## Chip and cores
+
+Read through the core window right after load:
+
+| Item | Value |
+|---|---|
+| ChipCommon chip ID register | `0x15034360`: chip `0x4360`, chip revision 3 |
+
+Cores from the enumeration ROM (core ID, revision):
+
+| Core | ID | Revision |
+|---|---|---|
+| ChipCommon | `0x800` | 43 |
+| 802.11 MAC (D11) | `0x812` | 42 |
+| ARM Cortex-R4 | `0x83e` | 2 |
+| PCIe Gen2 | `0x83c` | 1 |
+
+D11 revision 42 means radio registers are reached through `0x3d8`/`0x3da`
+(confirmed in the trace).
+
+## PHY and radio
+
+| Item | Value |
+|---|---|
+| PHY version register (D11 offset `0x3e0`), also `PHY[0x000]` | `0xcb01`: PHY type 11 (AC-PHY), **phyrev 1** |
+| `radio[0x001]` | `0x2069`: radio 2069 |
+| `radio[0x000]` | `0x0004`: **radio revision 4** |
+
+Radio revision 4 is confirmed independently: all 40 channel tunings in the
+trace (channels 1–13, 36–64, 100–140, 149–161 and 38) wrote exactly the values
+of the revision-4 tuning record set.
+
+## Confirmed spec items
+
+- PHY write as one 32-bit write to `0x3fc`; reads via `0x3fc`/`0x3fe`.
+- Broadcast bit: a write to `PHY[0x1645]` reads back identically from
+  `PHY[0x645]`, `[0x845]` and `[0xa45]`.
+- PHY init, register defaults (phy-init.md section 2) for phyrev 1: order and
+  values match.
+- Post-tune values for phyrev < 2 (`PHY[0x33a]` = `0x043f`, …) match.
+- 5 GHz RF PLL 150 kHz override and `radio[0x723]` = `0x83e0` match.
+- Posted-write flushing reads offset `0x3e0` (PHY version) between writes.
