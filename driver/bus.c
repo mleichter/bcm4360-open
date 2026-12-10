@@ -3,6 +3,7 @@
  * Backplane access through the BAR0 core window, enumeration ROM,
  * ChipCommon report (spec: bring-up.md phases 1-3).
  */
+#include <linux/vmalloc.h>
 #include "bcm4360.h"
 
 static int bcm4360_set_window(struct bcm4360_dev *dev, u32 addr)
@@ -47,8 +48,52 @@ u16 bcm4360_read16(struct bcm4360_dev *dev, u32 addr)
 	return ioread16(dev->regs + (addr & ~BCM4360_WIN_MASK));
 }
 
+static void wt_rec(struct bcm4360_dev *dev, u32 addr, u32 val, u8 width)
+{
+	if (dev->wt && dev->wt_n < dev->wt_max)
+		dev->wt[dev->wt_n++] = (struct bcm4360_wt_ent){ addr, val, width };
+	else if (dev->wt)
+		dev->wt_n = dev->wt_max + 1;	/* overflow marker */
+}
+
+#define WT_MAX	32768
+
+void bcm4360_wt_start(struct bcm4360_dev *dev)
+{
+	if (!dev->wt)
+		dev->wt = vmalloc(array_size(WT_MAX, sizeof(*dev->wt)));
+	dev->wt_n = 0;
+	dev->wt_max = dev->wt ? WT_MAX : 0;
+}
+
+/* one line per 12 writes: "wt <addr>:<w><val> ..." (addresses hex) */
+void bcm4360_wt_dump(struct bcm4360_dev *dev, const char *what)
+{
+	struct bcm4360_wt_ent *wt = dev->wt;
+	unsigned int n = min(dev->wt_n, dev->wt_max), i, k;
+	char line[12 * 24 + 16];
+	int len;
+
+	if (!wt)
+		return;
+	dev->wt = NULL;
+	dev_info(&dev->pdev->dev, "wt begin %s: %u writes%s (d11 %08x wrap %08x cc %08x)\n",
+		 what, n, dev->wt_n > dev->wt_max ? ", overflow" : "",
+		 dev->d11->base, dev->d11->wrap, dev->cc->base);
+	for (i = 0; i < n; i += 12) {
+		len = 0;
+		for (k = i; k < n && k < i + 12; k++)
+			len += scnprintf(line + len, sizeof(line) - len, " %x:%u%x",
+					 wt[k].addr, wt[k].width, wt[k].val);
+		dev_info(&dev->pdev->dev, "wt%s\n", line);
+	}
+	dev_info(&dev->pdev->dev, "wt end\n");
+	vfree(wt);
+}
+
 void bcm4360_write32(struct bcm4360_dev *dev, u32 addr, u32 val)
 {
+	wt_rec(dev, addr, val, 4);
 	if (bcm4360_set_window(dev, addr))
 		return;
 	iowrite32(val, dev->regs + (addr & ~BCM4360_WIN_MASK));
@@ -56,6 +101,7 @@ void bcm4360_write32(struct bcm4360_dev *dev, u32 addr, u32 val)
 
 void bcm4360_write16(struct bcm4360_dev *dev, u32 addr, u16 val)
 {
+	wt_rec(dev, addr, val, 2);
 	if (bcm4360_set_window(dev, addr))
 		return;
 	iowrite16(val, dev->regs + (addr & ~BCM4360_WIN_MASK));

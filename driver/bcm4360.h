@@ -185,6 +185,13 @@ struct bcm4360_srom {
 	struct bcm4360_srom_rxgain rx2g[BCM4360_RF_CORES], rx5g[BCM4360_RF_CORES];
 };
 
+/* debug write trace (module parameter wtrace), see main.c */
+struct bcm4360_wt_ent {
+	u32 addr;		/* backplane address */
+	u32 val;
+	u8 width;		/* 2 or 4 */
+};
+
 struct bcm4360_dev {
 	struct pci_dev *pdev;
 	void __iomem *regs;
@@ -206,7 +213,12 @@ struct bcm4360_dev {
 	unsigned int crs_hold;	/* carrier-search hold count (chanset.md) */
 	u8 tx_idx[BCM4360_RF_CORES];	/* TX gain index per core (chanset.md 5.12) */
 	struct bcm4360_srom srom;
+	struct bcm4360_wt_ent *wt;	/* NULL unless recording */
+	unsigned int wt_n, wt_max;
 };
+
+void bcm4360_wt_start(struct bcm4360_dev *dev);
+void bcm4360_wt_dump(struct bcm4360_dev *dev, const char *what);
 
 /* srom.c */
 int bcm4360_srom_read(struct bcm4360_dev *dev);
@@ -280,6 +292,7 @@ u16 bcm4360_phy_table_read16(struct bcm4360_dev *dev, u16 id, u16 off);
 void bcm4360_phy_table_write16(struct bcm4360_dev *dev, u16 id, u16 off, u16 val);
 
 /* chanset.c: channel set (chanset.md) */
+#define BCM4360_CS_5G_20(ch)	(0xd000 | (ch))	/* chanspec.md */
 #define BCM4360_CS_2G_20(ch)	(0x1000 | (ch))
 int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init);
 int bcm4360_set_channel(struct bcm4360_dev *dev, u16 cs);
