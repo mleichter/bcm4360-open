@@ -65,3 +65,14 @@ of the revision-4 tuning record set.
 - Post-tune values for phyrev < 2 (`PHY[0x33a]` = `0x043f`, …) match.
 - 5 GHz RF PLL 150 kHz override and `radio[0x723]` = `0x83e0` match.
 - Posted-write flushing reads offset `0x3e0` (PHY version) between writes.
+
+## Reproduced by the open driver
+
+The probe stage of `driver/` (2026-12-10) independently reproduced, on this
+hardware:
+
+- enumeration (phase 1), ChipCommon/PMU capabilities and SPROM (phases 2–3);
+- the D11 enable sequence (phase 5): afterwards wrapper I/O control `0x5`,
+  I/O status `0x100c`, reset control `0x0`; D11 clock control/status
+  `0x030b0042` after the force-HT request (HT available, backplane on HT);
+- PHY version `0xcb01` and radio ID `0x2069` revision 4 (phase 6).
