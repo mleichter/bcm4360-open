@@ -37,7 +37,9 @@ Notes:
 - 8-bit entries are written as 16-bit values to `PHY[0x00f]`.
 
 **Verified:** all 23 tables of the extracted file match the table writes in
-the trace value for value, in this order.
+the trace value for value, in this order. On hardware, read-back through
+`PHY[0x00f]` matches for all 8/16-bit tables except `0x01`, which reads
+`0xffff` throughout.
 
 Separate table lists exist for phyrev 2/5, 3 and 6; they are not needed for
 the BCM4360 in the MacBookPro11,1 and not extracted yet.

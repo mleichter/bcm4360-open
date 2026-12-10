@@ -99,3 +99,8 @@ hardware:
   pass 1 → 10, pass 2 → 15, matching the proprietary driver. Teardown
   (radio off, DMA off, PSM halted, core reset) leaves the card usable by
   `wl` again.
+- PHY init steps 1–4 (`stage=10`): all 23 initial tables written. Read-back
+  of the 8/16-bit tables: 8 of 9 tables (1 062 entries) match exactly; table
+  `0x01` reads `0xffff` for every entry (not readable through `PHY[0x00f]`,
+  or needs another read protocol; todo). TSSI default reads back
+  `0x025c` on all three cores (broadcast write confirmed again).
