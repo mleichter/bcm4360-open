@@ -55,10 +55,11 @@ shared-memory control/data registers) and fills the template RAM.
 their SHA-256 checksums and writes `ucode42.bin`, `initvals42.bin`,
 `bsinitvals42.bin`, `chan-tuning-2069r4.bin`, `acphy-tables-rev0.bin`
 (assembled from the driver's table list, format in
-[phy-tables.md](phy-tables.md)) and `acphy-chanset-rev0.bin` (constant
+[phy-tables.md](phy-tables.md)), `acphy-chanset-rev0.bin` (constant
 table writes of the channel set, same format, records listed in
-[chanset.md](chanset.md)) and `acphy-txgain-2069r4.bin` (TX gain tables; partly unnamed static data, located by section
-offset and pinned by the checksum):
+[chanset.md](chanset.md); partly unnamed static data, located by section
+offset and pinned by the checksum) and `acphy-txgain-2069r4.bin` (TX gain
+tables, same format with 48-bit entries):
 
 ```sh
 tools/bcm4360-fwcutter.py -o firmware
