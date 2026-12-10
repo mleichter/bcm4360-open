@@ -120,8 +120,10 @@ change nothing.
    and channel tables** (sections below).
 3. If band changed: **band-dependent settings** (section below).
 4. If bandwidth changed: **bandwidth-dependent settings** (section below).
-5. Channel-dependent PHY setup from the tuning record (todo).
-6. Further steps (todo, in this order): channel smoothing, RX/TX filter and
+5. If band or bandwidth changed (or init): **eLNA bypass microcode
+   parameters** (below).
+6. **Channel-dependent PHY setup** (section below).
+7. Further steps (todo, in this order): channel smoothing, RX/TX filter and
    spur setup, reset CCA and a band-specific fix, TX power per core,
    TSSI visibility threshold (written to `PHY[B|0x641]`, observed `0x7f18`
    on channel 1), RX core state, RX gain error.
@@ -438,11 +440,98 @@ For phyrev 0, 1 (and 3 where noted). Bandwidth from chanspec bits
 Only 20 MHz is traced (channel 1). The 40 and 80 MHz values, step 9 and
 records C15–C20 are not yet verified on hardware.
 
+## eLNA bypass microcode parameters (step 5.5)
+
+Applies when the board supports high-RSSI eLNA bypass (it does on the
+MacBookPro11,1, phyrev < 2). With bypass disabled for the current band (the
+case observed), write microcode shared memory (see bring-up.md):
+`shm[0x032]` = `0x0032`, `shm[0x180]` = `0x0527`, `shm[0x182]` = `0x01f4`.
+The enabled case uses band-specific thresholds (todo).
+
+## Channel-dependent PHY setup (step 5.6)
+
+Input: the tuning record of the channel (word 1 = frequency in MHz,
+words 52–57).
+
+1. phyrev < 2:
+   1. Clear bit 3 and bits 7–9 of `PHY[0x410]` (two read-modify-writes).
+   2. For each core (+ core offset), in this order: clear bit 3 of
+      `PHY[0x73a]`, bit 6 of `PHY[0x725]`, bit 4 of `PHY[0x73a]`, bit 7 of
+      `PHY[0x725]`, bits 0–2 of `PHY[0x73a]`, bit 5 of `PHY[0x725]`.
+2. **Farrow resampler**: the files `rx-farrow.bin` and `tx-farrow-dac1.bin`
+   each hold three blocks (20, 40, 80 MHz) of 123 entries of 12 bytes:
+   byte 0 channel number, bytes 2–3 frequency, then four 16-bit words
+   *w0*…*w3* at bytes 4–11 (little-endian). Find the entry for the channel
+   in the block for the current bandwidth of `rx-farrow.bin`; if there is
+   none, skip to step 4. With the RX entry:
+   `PHY[0x19a]` = *w0*, `PHY[0x19b]` = *w1*, `PHY[0x19c]` = *w2*,
+   `PHY[0x199]` = *w3*, then the same four values to `PHY[0x1a1]`,
+   `[0x1a2]`, `[0x1a3]`, `[0x1a0]`.
+   With the entry at the same position in `tx-farrow-dac1.bin` (DAC mode 1;
+   modes 2 and 3 use other tables, todo): `PHY[B|0x603]` = *w0*,
+   `PHY[B|0x602]` = *w1*, `PHY[B|0x607]` = *w2*, `PHY[B|0x606]` = *w3*.
+3. `PHY[B|0x601]` = `PHY[0x601]`. (A special case for 5310 MHz at 40 MHz
+   with a software flag is not specified.)
+4. **TSSI detector bias**: *t* = the board's *pdgain* setting for the band
+   (SROM variables pdgain2g / pdgain5g; 9 on the MacBookPro11,1 for
+   2.4 GHz), *r* = frequency range (0 on 2.4 GHz; 5 GHz ranges 1–4, todo).
+   `acphy-pdgain-bias.bin` holds 20 × 5 entries of 6 bytes; the entry at
+   byte offset 30·*t* + 6·*r* is (*a0*, *a1*, *a2*, *b0*, *b1*, *b2*).
+   Save `PHY[0x19e]`, set bit 1; for each core *c* in *txmask*: table 7
+   entry `0x3cd + 0x10·c` = (*ac* `& 7`) `|` *bc* << 3 (written whole);
+   restore bit 1 of `PHY[0x19e]`. The proprietary driver reads the entry
+   first but does not use the value.
+5. `PHY[0x371]`…`PHY[0x376]` = tuning record words 52–57.
+6. Sideband (chanspec bits 8–10) dependent fields:
+   - 20 MHz: clear bit 4 of `PHY[0x164]`; `PHY[0x30f]` bits 14–15 = 0.
+   - 40 MHz: if chanspec bits 8–13 = `0x19` (upper sideband): set bit 4 of
+     `PHY[0x164]`, `PHY[0x30f]` bits 14–15 = 1; otherwise clear bit 4,
+     bits 14–15 = 0.
+   - 80 MHz: `PHY[0x30f]` bits 14–15 = chanspec bits 8–10 (0–3).
+7. `PHY[0x31c]`, `[0x31d]`, `[0x31e]`, `[0x31f]` = `0x00ff` on 2.4 GHz
+   (phyrev 2, 3, 5, 6: `0x0080`); on 5 GHz `0x0100` for 80 MHz with
+   phyrev < 2, else `0x00bf`.
+8. **CRS minimum power**: per core and frequency range, the driver keeps an
+   offset *o* (signed, initial −30 for phyrev < 2). For each core:
+   *k* = *o* + `0x22` (20 MHz), *o* + 3 + `0x21` (40 MHz), *o* + 7 + `0x1e`
+   (80 MHz); if *k* > 14 as unsigned: *k* = 0 if negative, else 14.
+   *m*[core] = row *k* of:
+
+   | *k* | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+   |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+   | 20 MHz | `2d` | `30` | `33` | `35` | `36` | `39` | `3c` | `3f` | `42` | `44` | `46` | `48` | `4b` | `4e` | `50` |
+   | 40 MHz | `2c` | `2e` | `30` | `32` | `34` | `36` | `38` | `3a` | `3c` | `3f` | `42` | `45` | `47` | `4a` | `4c` |
+   | 80 MHz | `2d` | `2f` | `31` | `33` | `35` | `36` | `37` | `39` | `3a` | `3b` | `3c` | `3d` | `3f` | `41` | `43` |
+
+   With *d1* = *m*[1] − *m*[0], *d2* = *m*[2] − *m*[0] (8-bit), and *m0* =
+   *m*[0], under MAC suspend:
+   - low byte of `PHY[0x324]`, `[0x330]`, `[0x321]`, `[0x32d]`, `[0x32a]`,
+     `[0x336]`, `[0x327]`, `[0x333]` = *m0* (phyrev < 2; other revisions
+     scale the second, fourth, … values, todo);
+   - both bytes of `PHY[0x910]`, `[0x912]`, `[0x911]`, `[0x913]` = *d1*;
+   - both bytes of `PHY[0xb10]`, `[0xb12]`, `[0xb11]`, `[0xb13]` = *d2*.
+
+   Observed with the initial offsets on channel 1: *m0* = `0x36`, *d1* =
+   *d2* = 0.
+9. phyrev < 2 (and 2, 3, 5, 6), *f* = a board setting (1 on the
+   MacBookPro11,1, read from SROM, default 1):
+   - Channel 14 (2484 MHz): `PHY[0x3a9]` bits 0–6 = its bits 0–5 (bit 6
+     cleared), set bit 11, and use *s* = 0 below.
+   - Otherwise: bits 0–6 = bits 0–5 `|` (*f* bit 1) << 6; bit 11 = *f* bit
+     2; *s* = *f* bit 0.
+
+   Then (phyrev 0, 1, 3, 4, 7): *s* = 1: `PHY[0x0ec]`…`PHY[0x0f5]` =
+   `0x0b54`, `0x0290`, `0x0004`, `0x0a40`, `0x0290`, `0x0005`, `0x0a06`,
+   `0x0240`, `0x0005`, `0x0080`; *s* = 0: `0x0a94`, `0x0373`, `0x0005`,
+   `0x0a93`, `0x0298`, `0x0004`, `0x0a52`, `0x021d`, `0x0004`, `0x0080`.
+10. phyrev < 2 or 3: **reciprocity coefficients** (todo; 464 writes to
+    table `0x11` observed).
+
 ## Open points
 
 - SPROM fields *femctrl*, *boardflags2*, *boardflags3* and the ACI board
   flag; the values above are those of the MacBookPro11,1.
-- Steps 5.5–5.6 (channel PHY setup, TX power,
-  RX gain error).
+- Reciprocity coefficients (step 5.6.10); step 5.7 (TX power, RX gain
+  error and the rest).
 - MAC bandwidth programming on a bandwidth change.
 - Reset CCA variant for phyrev 2, 5, 6.

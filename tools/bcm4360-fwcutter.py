@@ -41,6 +41,17 @@ IMAGES = {
     "chan_tuning_2069rev4": (
         "chan-tuning-2069r4.bin", 8932,
         "aa1f77b7c3ba74afc03e447ea60cd7d5ec088d1c8d15c68836fd8e6e5cb985f1"),
+    "rx_farrow_tbl": ("rx-farrow.bin", 4428,
+        "2d67fa8e0ec24c204129e9f184f84317785e9be532d7f63c319cf0ead5a425bc"),
+    "tx_farrow_dac1_tbl": ("tx-farrow-dac1.bin", 4428,
+        "9c4936a513e487615348dd85b408f53f0b9de9cd8947a66c13658087e0e1b70b"),
+}
+
+# Unnamed static data: output file -> (section, offset, size, sha256)
+RAW_IMAGES = {
+    # TSSI detector bias by pdgain setting and frequency range (chanset.md 5.5)
+    "acphy-pdgain-bias.bin": (".rodata", 0x2cd480, 600,
+        "42a5c4872cf938e43378b4c23e36bfe2fc7d51b6191e3328cbc3c95060370209"),
 }
 
 # table list symbol, entry-count symbol -> (output file, sha256)
@@ -262,7 +273,23 @@ def extract(path):
         if relocations_overlap(elf, sections, shndx, value, value + size):
             raise ElfError(f"{name}: data is patched by relocations")
         data = elf[sec["offset"] + value:sec["offset"] + value + size]
-        check_digest(name, data, digest)
+        got = check_digest(name, data, digest)
+        if digest is None:
+            print(f"{outname}: sha256 {got} (not pinned)")
+        images[outname] = data
+    for outname, (secname, off, size, digest) in RAW_IMAGES.items():
+        idx = [i for i, sec in enumerate(sections) if sec["name"] == secname]
+        if len(idx) != 1:
+            raise ElfError(f"section {secname} not found")
+        sec = sections[idx[0]]
+        if sec["type"] == SHT_NOBITS or off + size > sec["size"]:
+            raise ElfError(f"{outname}: no data in file")
+        if relocations_overlap(elf, sections, idx[0], off, off + size):
+            raise ElfError(f"{outname}: data is patched by relocations")
+        data = elf[sec["offset"] + off:sec["offset"] + off + size]
+        got = check_digest(outname, data, digest)
+        if digest is None:
+            print(f"{outname}: sha256 {got} (not pinned)")
         images[outname] = data
     for (list_name, count_name), (outname, digest) in TABLE_SETS.items():
         data = build_table_set(elf, sections, syms, list_name, count_name)

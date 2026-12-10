@@ -58,8 +58,11 @@ their SHA-256 checksums and writes `ucode42.bin`, `initvals42.bin`,
 [phy-tables.md](phy-tables.md)), `acphy-chanset-rev0.bin` (constant
 table writes of the channel set, same format, records listed in
 [chanset.md](chanset.md); partly unnamed static data, located by section
-offset and pinned by the checksum) and `acphy-txgain-2069r4.bin` (TX gain
-tables, same format with 48-bit entries):
+offset and pinned by the checksum), `acphy-txgain-2069r4.bin` (TX gain
+tables, same format with 48-bit entries), `rx-farrow.bin` and
+`tx-farrow-dac1.bin` (resampler settings per channel) and
+`acphy-pdgain-bias.bin` (TSSI detector bias); the last three are raw
+copies, layouts in [chanset.md](chanset.md#channel-dependent-phy-setup-step-56):
 
 ```sh
 tools/bcm4360-fwcutter.py -o firmware

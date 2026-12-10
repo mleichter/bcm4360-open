@@ -13,7 +13,8 @@ registers. Each channel has a record of 58 16-bit words:
 - word 0: channel number
 - word 1: centre frequency in MHz
 - words 2–51: values for the radio registers below, written in this order
-- words 52–57: purpose unknown
+- words 52–57: written to PHY registers `0x371`–`0x376` during the channel
+  set ([chanset.md](chanset.md), step 5.6)
 
 | Word | Radio reg | Word | Radio reg | Word | Radio reg | Word | Radio reg |
 |---|---|---|---|---|---|---|---|
@@ -75,7 +76,10 @@ So in the 5 GHz band, record words 22–26 are effectively replaced by:
 `0x8c9` = `0x0002`, `0x8ca` = `0x0002`, `0x8cc` = `0xff02`, `0x8c7` = `0xffff`,
 `0x8c8` = `0xffff`.
 
-## Sequence around tuning (outline)
+## Sequence around tuning
+
+Now specified in full detail in [chanset.md](chanset.md); the outline below
+is kept for orientation.
 
 1. Detect band and bandwidth changes; on a bandwidth change, reprogram the MAC
    bandwidth and wait 2 µs.
