@@ -123,8 +123,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	struct bcm4360_dev *dev;
 	int err;
 
-	if (stage < 0 || stage > 10) {
-		dev_err(&pdev->dev, "stage must be 0-10\n");
+	if (stage < 0 || stage > 11) {
+		dev_err(&pdev->dev, "stage must be 0-11\n");
 		return -EINVAL;
 	}
 

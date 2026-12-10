@@ -527,6 +527,20 @@ words 52–57).
 10. phyrev < 2 or 3: **reciprocity coefficients** (todo; 464 writes to
     table `0x11` observed).
 
+## Verified on hardware
+
+Stage 11 of the open driver (2026-12-10) on the MacBookPro11,1, channel 1,
+init flag set: all checked registers of steps 3–5.6 read back exactly as in
+the trace of the proprietary driver: `radio[0x8e0/0x723/0x645]`,
+`PHY[0x140/0x339/0x550/0x558]`, `PHY[0x2e4/0x2d1/0x2d2]`,
+`radio[0x01a/0x54b/0x54c]`, `PHY[0x181/0x194/0x6ef]`,
+`PHY[0x19a/0x1603/0x371/0x324/0x0ec]`, table 7 `0x06b`, `0x3cd`. Filter
+entries (table 7 `0x142`/`0x362`, `0x441`) differ only by the RC
+calibration result (165 on this run, 164 in the trace), as expected.
+Table 7 entries `0x440`, `0x442`, `0x444` read back as 0 after being
+written; the proprietary driver also reads 0 there, so they are probably
+write-only.
+
 ## Open points
 
 - SPROM fields *femctrl*, *boardflags2*, *boardflags3* and the ACI board
