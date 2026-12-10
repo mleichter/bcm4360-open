@@ -809,6 +809,88 @@ static void chan_phy_setup(struct bcm4360_dev *dev, const struct chan_fw *f,
 		recip_coeffs(dev, f->recip);
 }
 
+/* --- chanset.md "RX gain stages", 2.4 GHz values of the MacBookPro11,1 --- */
+
+static const u8 elna_mbp[BCM4360_RF_CORES] = { 14, 12, 14 };	/* todo: SROM */
+static const u8 triso_mbp[BCM4360_RF_CORES] = { 22, 20, 22 };
+#define EXT_LNA_2G_MBP	true	/* boardflags2 bit 12 */
+
+static void table_write8(struct bcm4360_dev *dev, u16 id, u16 off,
+			 const u8 *v, int n)
+{
+	int i;
+
+	bcm4360_phy_write(dev, 0x00d, id);
+	bcm4360_phy_write(dev, 0x00e, off);
+	for (i = 0; i < n; i++)
+		bcm4360_phy_write(dev, 0x00f, v[i]);
+}
+
+static void rx_gain_stages(struct bcm4360_dev *dev, bool changed)
+{
+	static const u8 g1_2g[5] = { 0xff, 0x06, 0x0c, 0x12, 0x19 };
+	static const u8 g1_5g[5] = { 0xfe, 0x04, 0x0a, 0x10, 0x17 };
+	static const u8 g2_2g[6] = { 0xf8, 0xfc, 0xff, 0x02, 0x05, 0x09 };
+	static const u8 g2_5g[6] = { 0xf8, 0xfb, 0xfe, 0x02, 0x05, 0x09 };
+	static const u8 t0b_8[6] = { 0x0b, 0x0c, 0x0e, 0x20, 0x24, 0x28 };
+	static const u8 t0b_10[7] = { 0, 0, 0, 3, 3, 3, 3 };
+	bool g5 = cs_is_5g(dev->chanspec);
+	const u8 *g1 = g5 ? g1_5g : g1_2g, *g2 = g5 ? g2_5g : g2_2g;
+	u8 gain[10], idx[10], n;
+	u16 g8, h;
+	int c, i;
+
+	g8 = bcm4360_phy_read(dev, 0x19e);
+	phy_set(dev, 0x19e, 0x0002);
+	h = bcm4360_phy_read(dev, 0x16c);
+	phy_set(dev, 0x16c, 0x0040);
+
+	/* LNA1 */
+	for (i = 0; i < 6; i++) {
+		gain[i] = g1[i ? i - 1 : 0];
+		idx[i] = i ? i : 1;
+	}
+	for (c = 0; c < BCM4360_RF_CORES; c++) {
+		table_write8(dev, 0x44 + 0x20 * c, 0x08, gain, 6);
+		table_write8(dev, 0x45 + 0x20 * c, 0x08, idx, 6);
+	}
+	table_write8(dev, 0x0b, 0x08, t0b_8, 6);
+
+	/* LNA2 */
+	n = (!g5 && EXT_LNA_2G_MBP) ? (elna_mbp[0] >= 10 ? 4 : 5) : 6;
+	for (i = 0; i < 7; i++) {
+		gain[i] = i == 0 ? g2[0] : i <= n ? g2[i - 1] : g2[n - 1];
+		idx[i] = i == 0 ? 1 : i <= n ? i : n;
+	}
+	for (c = 0; c < BCM4360_RF_CORES; c++) {
+		table_write8(dev, 0x44 + 0x20 * c, 0x10, gain, 7);
+		table_write8(dev, 0x45 + 0x20 * c, 0x10, idx, 7);
+	}
+	table_write8(dev, 0x0b, 0x10, t0b_10, 7);
+
+	for (c = 0; c < BCM4360_RF_CORES; c++) {
+		u8 e[2] = { elna_mbp[c], elna_mbp[c] };
+
+		/* eLNA bypass supported on this board */
+		bcm4360_phy_write(dev, phy_core(0x73e, c),
+				  bcm4360_phy_read(dev, phy_core(0x73e, c)) & 0xfb3f);
+		bcm4360_phy_mod(dev, phy_core(0x6f9, c), 0x7f00, (triso_mbp[c] + 2) << 8);
+		bcm4360_phy_mod(dev, phy_core(0x6f9, c), 0x007f, 2);
+		table_write8(dev, 0x44 + 0x20 * c, 0x00, e, 2);
+		if (changed) {
+			bcm4360_phy_write(dev, PHY_BCAST | 0x73b, g5 ? 0x002c : 0x0018);
+			bcm4360_phy_write(dev, PHY_BCAST | 0x726, 0x000c);
+			memset(gain, g5 ? 0x10 : 3, 10);
+			memset(idx, g5 ? 5 : 2, 10);
+			table_write8(dev, 0x44 + 0x20 * c, 0x20, gain, 10);
+			table_write8(dev, 0x45 + 0x20 * c, 0x20, idx, 10);
+		}
+	}
+
+	bcm4360_phy_write(dev, 0x16c, h);
+	bcm4360_phy_mod(dev, 0x19e, 0x0002, g8);
+}
+
 static int chan_fw_get(struct bcm4360_dev *dev, struct chan_fw *f)
 {
 	struct device *d = &dev->pdev->dev;
@@ -943,7 +1025,8 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 	if (band_chg || bw_chg)
 		elna_shm(dev);
 	chan_phy_setup(dev, &chfw, rec, phyrev);
-	/* todo: chanset.md step 5.7 */
+	rx_gain_stages(dev, init || band_chg || bw_chg);
+	/* todo: chanset.md step 5.9 */
 
 	/* 6. release */
 	crs_release(dev);
@@ -972,6 +1055,13 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		 bcm4360_phy_read(dev, 0x2e4), bcm4360_phy_read(dev, 0x2d1),
 		 bcm4360_phy_read(dev, 0x2d2), bcm4360_radio_read(dev, 0x01a),
 		 bcm4360_radio_read(dev, 0x54b), bcm4360_radio_read(dev, 0x54c));
+	dev_info(&dev->pdev->dev,
+		 "rxgain (trace): phy[0x6f9/0x8f9/0xaf9/0x16c] %04x/%04x/%04x/%04x (1802/1602/1802/0000) tbl44[0x08] %04x (00ff) tbl64[0x00] %04x (000c) tbl0b[0x13] %04x (0003)\n",
+		 bcm4360_phy_read(dev, 0x6f9), bcm4360_phy_read(dev, 0x8f9),
+		 bcm4360_phy_read(dev, 0xaf9), bcm4360_phy_read(dev, 0x16c),
+		 bcm4360_phy_table_read16(dev, 0x44, 0x08),
+		 bcm4360_phy_table_read16(dev, 0x64, 0x00),
+		 bcm4360_phy_table_read16(dev, 0x0b, 0x13));
 	dev_info(&dev->pdev->dev,
 		 "chan (trace): phy[0x19a/0x1603/0x371/0x324/0x0ec] %04x/%04x/%04x/%04x/%04x (cccd/91c3/03c9/3636/0b54) tbl7[0x3cd] %04x (02d3)\n",
 		 bcm4360_phy_read(dev, 0x19a), bcm4360_phy_read(dev, 0x603),

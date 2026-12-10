@@ -123,7 +123,10 @@ change nothing.
 5. If band or bandwidth changed (or init): **eLNA bypass microcode
    parameters** (below).
 6. **Channel-dependent PHY setup** (section below).
-7. Further steps (todo, in this order): channel smoothing, RX/TX filter and
+7. Software-only bookkeeping (calibration cache per channel, desense
+   state); reads the TSF timer (D11 `0x180`/`0x184`). No register writes.
+8. **RX gain stages** (section below).
+9. Further steps (todo, in this order): channel smoothing, RX/TX filter and
    spur setup, reset CCA and a band-specific fix, TX power per core,
    TSSI visibility threshold (written to `PHY[B|0x641]`, observed `0x7f18`
    on channel 1), RX core state, RX gain error.
@@ -576,6 +579,61 @@ calibration result (165 on this run, 164 in the trace), as expected.
 Table 7 entries `0x440`, `0x442`, `0x444` read back as 0 after being
 written; the proprietary driver also reads 0 there, so they are probably
 write-only.
+
+## RX gain stages (step 5.8)
+
+Board values per core *c* (SROM; 2.4 GHz):
+
+- *elna*[c] = 2 × rxgains2gelnagaina*c* + 6, only if the board has an
+  external 2.4 GHz LNA (*boardflags2* bit 12), else 0;
+- *triso*[c] = 2 × rxgains2gtrisoa*c* + 8.
+
+MacBookPro11,1 (deduced from the trace): *elna* = 14, 12, 14 and
+*triso* = 22, 20, 22 for cores 0, 1, 2; *boardflags2* bit 12 set.
+5 GHz uses rxgains5g{,m,h}elnagaina / trisoa by sub-band (todo).
+
+Per-core gain tables: core 0 uses tables `0x44` (gain) and `0x45` (index),
+core 1 `0x64`/`0x65`, core 2 `0x84`/`0x85`. All entries are 8 bit.
+Stage counts: 2 eLNA entries, 6 LNA1 entries, 7 LNA2 entries, 10 entries
+at offset `0x20`.
+
+1. Save *g8* = `PHY[0x19e]`, set bit 1. Save *h* = `PHY[0x16c]`, set its
+   bit 6.
+2. **LNA1** (desense 0): gain list *G1* (2.4 GHz: `0xff`, `0x06`, `0x0c`,
+   `0x12`, `0x19`; 5 GHz all bandwidths: `0xfe`, `0x04`, `0x0a`, `0x10`,
+   `0x17`). Gain entries: *G1*[0], *G1*[0], *G1*[1], …, *G1*[4]; index
+   entries: 1, 1, 2, 3, 4, 5. Write both lists (6 entries) at offset `0x08`
+   of every core's gain and index table.
+3. Table `0x0b`, 6 entries at offset `0x08` = `0x0b`, `0x0c`, `0x0e`,
+   `0x20`, `0x24`, `0x28`.
+4. **LNA2**: *n* = 4 on 2.4 GHz if the board has an external 2.4 GHz LNA
+   and *elna*[0] ≥ 10, 5 if it has one and *elna*[0] < 10, otherwise
+   (5 GHz, no external LNA, or desense flag set) 6.
+   Gain list *G2*: 2.4 GHz `0xf8`, `0xfc`, `0xff`, `0x02`, `0x05`, `0x09`
+   (with a high-RSSI desense flag: `0xfa`, `0xfe`, `0x01`, `0x04`, `0x07`,
+   `0x0b`); 5 GHz `0xf8`, `0xfb`, `0xfe`, `0x02`, `0x05`, `0x09`. For
+   *i* = 0…6: gain = *G2*[0] for *i* = 0, *G2*[*i* − 1] for 1 ≤ *i* ≤ *n*,
+   else *G2*[*n* − 1]; index = 1 for *i* = 0, *i* for *i* ≤ *n*, else *n*.
+   Write both 7-entry lists at offset `0x10` of every core's tables.
+5. Table `0x0b`, 7 entries at offset `0x10` = 0, 0, 0, 3, 3, 3, 3.
+   (Desense replaces trailing entries of both `0x0b` lists by `0x7f`;
+   todo.)
+6. For each core *c*:
+   1. If the board supports eLNA bypass: `PHY[0x73e]` (+ core offset)
+      `&= 0xfb3f`.
+   2. `PHY[0x6f9]` (+ core offset; phyrev 0 core 0 uses `0x289`) bits 8–14
+      = *triso*[c] + 2, bits 0–6 = 2 (phyrev < 2 or 3).
+   3. Gain table of the core, offset 0: two entries *elna*[c], *elna*[c].
+   4. If band or bandwidth changed (or init): on 2.4 GHz `PHY[B|0x73b]` =
+      `0x0018` (desense flag set: `0x001c`), on 5 GHz `0x002c`;
+      `PHY[B|0x726]` = `0x000c`; gain table offset `0x20`: 10 × 3, index
+      table offset `0x20`: 10 × 2 (2.4 GHz; 5 GHz: 10 × `0x10` and 10 × 5,
+      or 10 × 7 and 10 × 2 with an external 5 GHz LNA).
+7. `PHY[0x16c]` = *h*; restore bit 1 of `PHY[0x19e]` from *g8*.
+
+Observed: `PHY[0x6f9]` `0x1b02` → `0x1802` (cores 0, 2), `PHY[0x8f9]` →
+`0x1602`; `PHY[0x16c]` reads 0 before and is written back as 0 at the end
+(bit 6 only set during the step).
 
 ## Open points
 
