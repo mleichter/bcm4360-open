@@ -234,7 +234,7 @@ static void init_only_settings(struct bcm4360_dev *dev, u8 phyrev)
 
 /* --- chanset.md "Analog filters and channel tables" --- */
 
-#define CS_RECS		23	/* records C0-C22 of acphy-chanset-rev0.bin */
+#define CS_RECS		24	/* records C0-C23 of acphy-chanset-rev0.bin */
 #define TBL_FEM		0x0a
 #define TBL_AFE		0x07
 #define CC_CHIPCTL	0x028
@@ -614,9 +614,56 @@ static void bw_settings(struct bcm4360_dev *dev, const struct acpt_rec **c,
 #define PDGAIN_2G_MBP	9	/* SROM pdgain2g on the MacBookPro11,1 (todo: read) */
 #define RXLPF_FLAG_MBP	1	/* board setting for step 5.6.9 (todo: read) */
 
+#define RPCAL_2G_MBP	0x137c	/* SROM rpcal2g, MacBookPro11,1 (todo: read) */
+#define TBL_RECIP	0x11
+
 struct chan_fw {
 	const struct firmware *rx, *tx, *bias;
+	const struct acpt_rec *recip;	/* record C23 */
 };
+
+/* chanset.md "Reciprocity coefficients": T[i] = round(512 sin(i pi / 128)) */
+static const s16 recip_sin[64] = {
+	  0,  13,  25,  38,  50,  63,  75,  88, 100, 112, 124, 137, 149, 161, 172, 184,
+	196, 207, 219, 230, 241, 252, 263, 274, 284, 295, 305, 315, 325, 334, 344, 353,
+	362, 371, 379, 388, 396, 404, 411, 419, 426, 433, 439, 445, 452, 457, 463, 468,
+	473, 478, 482, 486, 490, 493, 497, 500, 502, 504, 506, 508, 510, 511, 511, 512,
+};
+
+static u32 recip_coef(u8 k)
+{
+	s16 sn = recip_sin[k & 63], cs = recip_sin[63 - (k & 63)], re, im;
+
+	switch (k >> 6) {
+	case 0: re = cs; im = -sn; break;
+	case 1: re = -sn; im = -cs; break;
+	case 2: re = -cs; im = sn; break;
+	default: re = sn; im = cs; break;
+	}
+	return (re & 0x7ff) | (im & 0x7ff) << 11 | BIT(22);
+}
+
+static void recip_coeffs(struct bcm4360_dev *dev, const struct acpt_rec *c23)
+{
+	u16 v = RPCAL_2G_MBP;	/* todo: 5 GHz ranges use rpcal5gb0..3 */
+	u64 e = recip_coef(v & 0xff) | (u64)recip_coef(v >> 8) << 24;
+	u16 g;
+	int i;
+
+	g = bcm4360_phy_read(dev, 0x19e);
+	phy_set(dev, 0x19e, 0x0002);
+	bcm4360_phy_table_write_rec(dev, c23);
+	bcm4360_phy_write(dev, 0x00d, TBL_RECIP);
+	bcm4360_phy_write(dev, 0x00e, 12);
+	for (i = 12; i < 0x1d0; i++) {
+		u64 x = i < 0x1cc ? e : 0;
+
+		bcm4360_phy_write(dev, 0x011, x & 0xffff);
+		d11_write16(dev, D11_PHY_DATA, (x >> 16) & 0xffff);
+		d11_write16(dev, D11_PHY_DATA, x >> 32);
+	}
+	bcm4360_phy_mod(dev, 0x19e, 0x0002, g);
+}
 
 static void elna_shm(struct bcm4360_dev *dev)
 {
@@ -758,7 +805,8 @@ static void chan_phy_setup(struct bcm4360_dev *dev, const struct chan_fw *f,
 	w = s ? ec_s1 : ec_s0;
 	for (i = 0; i < 10; i++)
 		bcm4360_phy_write(dev, 0x0ec + i, w[i]);
-	/* todo: reciprocity coefficients (chanset.md 5.6.10) */
+	if (phyrev < 2)	/* more than one RX core on this board */
+		recip_coeffs(dev, f->recip);
 }
 
 static int chan_fw_get(struct bcm4360_dev *dev, struct chan_fw *f)
@@ -831,21 +879,19 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		goto out;
 	}
 
-	if (init || (cs & CS_BW_MASK) != (dev->chanspec & CS_BW_MASK)) {
-		err = request_firmware(&cfw, BCM4360_FW_CHANSET, &dev->pdev->dev);
-		if (!err && (bcm4360_acpt_index(cfw, crec, CS_RECS, &ncrec) ||
-			     ncrec != CS_RECS))
-			err = -EINVAL;
-		if (err) {
-			dev_err(&dev->pdev->dev, "%s missing or malformed; see tools/bcm4360-fwcutter.py\n",
-				BCM4360_FW_CHANSET);
-			goto out;
-		}
+	err = request_firmware(&cfw, BCM4360_FW_CHANSET, &dev->pdev->dev);
+	if (!err && (bcm4360_acpt_index(cfw, crec, CS_RECS, &ncrec) ||
+		     ncrec != CS_RECS))
+		err = -EINVAL;
+	if (err) {
+		dev_err(&dev->pdev->dev, "%s missing or malformed; see tools/bcm4360-fwcutter.py\n",
+			BCM4360_FW_CHANSET);
+		goto out;
 	}
-
 	err = chan_fw_get(dev, &chfw);
 	if (err)
 		goto out;
+	chfw.recip = crec[23];
 
 	/* 2. bookkeeping */
 	band_chg = init || cs_is_5g(cs) != cs_is_5g(dev->chanspec);

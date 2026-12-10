@@ -524,8 +524,44 @@ words 52–57).
    `0x0b54`, `0x0290`, `0x0004`, `0x0a40`, `0x0290`, `0x0005`, `0x0a06`,
    `0x0240`, `0x0005`, `0x0080`; *s* = 0: `0x0a94`, `0x0373`, `0x0005`,
    `0x0a93`, `0x0298`, `0x0004`, `0x0a52`, `0x021d`, `0x0004`, `0x0080`.
-10. phyrev < 2 or 3: **reciprocity coefficients** (todo; 464 writes to
-    table `0x11` observed).
+10. phyrev < 2 or 3: **reciprocity coefficients** (below).
+
+### Reciprocity coefficients
+
+Only if the board has more than one RX core. *v* = the board's 16-bit
+reciprocity calibration value for the frequency range (SROM variable
+rpcal2g on 2.4 GHz, rpcal5gb0…rpcal5gb3 for 5 GHz ranges 1–4). The
+MacBookPro11,1 has rpcal2g = `0x137c` (deduced: the only value that
+reproduces the traced writes).
+
+Let *T*[*i*] = round(512 · sin(*i* · π / 128)) for *i* = 0…63 (0, 13, 25,
+…, 511, 512). For each 8-bit code *k* (*k0* = low byte of *v*, *k1* = high
+byte), with *i* = *k* bits 0–5 and *q* = bits 6–7, *S* = *T*[*i*],
+*C* = *T*[63 − *i*]:
+
+| *q* | re | im |
+|---|---|---|
+| 0 | *C* | −*S* |
+| 1 | −*S* | −*C* |
+| 2 | −*C* | *S* |
+| 3 | *S* | *C* |
+
+coef(*k*) = (re `& 0x7ff`) `|` (im `& 0x7ff`) << 11 `|` 1 << 22 (11-bit
+two's complement fields, 24-bit value).
+
+phyrev < 2, with `PHY[0x19e]` bit 1 set for the duration (saved and
+restored):
+
+1. Write record C23 of `acphy-chanset-rev0.bin` (table `0x11`, entries
+   0–11, 48-bit).
+2. Table `0x11` entries 12…`0x1cb` (448 entries, 48-bit) = coef(*k0*) `|`
+   coef(*k1*) << 24.
+3. Entries `0x1cc`…`0x1cf` = 0.
+
+(phyrev 3 writes 64 32-bit entries of table `0x1e` instead; todo.)
+
+Observed on channel 1: entries 12…`0x1cb` = words (`0xd602`, `0xc47e`,
+`0x78d1`).
 
 ## Verified on hardware
 
@@ -545,7 +581,7 @@ write-only.
 
 - SPROM fields *femctrl*, *boardflags2*, *boardflags3* and the ACI board
   flag; the values above are those of the MacBookPro11,1.
-- Reciprocity coefficients (step 5.6.10); step 5.7 (TX power, RX gain
+- Step 5.7 (TX power, RX gain
   error and the rest).
 - MAC bandwidth programming on a bandwidth change.
 - Reset CCA variant for phyrev 2, 5, 6.

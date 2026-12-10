@@ -78,7 +78,7 @@ all 50 radio writes of the traced channel set.
 
 ## Channel-set constants `acphy-chanset-rev0.bin`
 
-Same format as the initial table set, 23 records (C0–C22), written at the
+Same format as the initial table set, 24 records (C0–C23), written at the
 points listed in [chanset.md](chanset.md#analog-filters-and-channel-tables-step-52-second-part):
 
 | Record | Table | Width | Offset | Entries |
@@ -96,6 +96,7 @@ points listed in [chanset.md](chanset.md#analog-filters-and-channel-tables-step-
 | C15–C20 | `0x07` | 16 | same offsets | 8 each (80 MHz) |
 | C21 | `0x07` | 16 | `0x010` | 16 |
 | C22 | `0x07` | 16 | `0x080` | 16 |
+| C23 | `0x11` | 48 | `0x000` | 12 |
 
 **Verified:** all records except C15–C20 match the traced writes of the
 channel set (C15–C20 are for 80 MHz, not traced yet).

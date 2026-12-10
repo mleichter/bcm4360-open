@@ -70,7 +70,7 @@ TABLE_ENTRY = 24		# u64 data pointer, u32 count, id, offset, width
 # file -> (sha256, [(source, table id, width, start offset, entries)])
 CHANSET_SETS = {
     "acphy-chanset-rev0.bin": (
-        "76f412a34800f7bafe05f119b6429e3eb4db89ffecb1c9508b8195c3731c09b1", [
+        "35538d6ce7d004b0e01055fc6e23b13d298216f9cf2eafca9feaa28e9b1ceb57", [
         ((".rodata", 0x2ccba0), 0x0a, 8, 0x020, 32),	# FEM control, femctrl 2/1
         ((".data", 0xd9f70), 0x07, 16, 0x020, 16),
         ((".data", 0xd9f90), 0x07, 16, 0x090, 16),
@@ -94,6 +94,7 @@ CHANSET_SETS = {
         ((".data", 0xda070), 0x07, 16, 0x0c0, 8),
         ((".data", 0xda0e0), 0x07, 16, 0x010, 16),
         ((".data", 0xda100), 0x07, 16, 0x080, 16),
+        ((".rodata", 0x2cc790), 0x11, 48, 0x000, 12),	# reciprocity, fixed part
     ]),
     # TX gain tables, radio rev 4, external PA (chanset.md step 5.3)
     "acphy-txgain-2069r4.bin": (
