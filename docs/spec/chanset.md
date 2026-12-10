@@ -126,8 +126,9 @@ change nothing.
 7. Software-only bookkeeping (calibration cache per channel, desense
    state); reads the TSF timer (D11 `0x180`/`0x184`). No register writes.
 8. **RX gain stages** (section below).
-9. Further steps (todo, in this order): channel smoothing, RX/TX filter and
-   spur setup, reset CCA and a band-specific fix, TX power per core,
+9. **Clip detectors** (section below).
+10. **Desense defaults** (section below).
+11. Further steps (todo, in this order): reset CCA and a band-specific fix, TX power per core,
    TSSI visibility threshold (written to `PHY[B|0x641]`, observed `0x7f18`
    on channel 1), RX core state, RX gain error.
 
@@ -634,6 +635,114 @@ at offset `0x20`.
 Observed: `PHY[0x6f9]` `0x1b02` → `0x1802` (cores 0, 2), `PHY[0x8f9]` →
 `0x1602`; `PHY[0x16c]` reads 0 before and is written back as 0 at the end
 (bit 6 only set during the step).
+
+## Clip detectors (step 5.9)
+
+Uses the RX gain stages of step 5.8. Per core, the six stages are, with
+their entry counts and table offsets in the core's gain table (gain *g*,
+signed 8 bit) and index table (index *x*):
+
+| *s* | stage | entries | offset |
+|---|---|---|---|
+| 0 | eLNA | 2 | `0x00` |
+| 1 | LNA1 | 6 | `0x08` |
+| 2 | LNA2 | 7 | `0x10` |
+| 3 | TIA | 10 | `0x20` |
+| 4 | BiQuad 0 | 8 | `0x60` |
+| 5 | BiQuad 1 | 8 | `0x70` |
+
+Stages 4 and 5 are not written by the channel set; read them back from the
+tables (observed: gains 0, 3, 6, …, 21, indices 0…7). Stage 0 indices are
+not used except entry 0 (read back; observed 0).
+
+Stage limits *L* (dB): 2.4 GHz 43, 43, 43, 52, 52, 100; 5 GHz 47, 47, 47,
+52, 52, 100.
+
+**Gain split** split(*c*, *t*, *e*) — distribute target gain *t* over the
+stages of core *c*; *e* = "count the external LNA" flag. *o* = *triso*[c]
+if *e*, else 0. Work with a 16-bit unsigned remaining gain *r* = *o* + *t*
+and a running sum *a* = 0. For *s* = 0…5:
+
+1. *rest* = Σ *g*[*j*][0] for *j* = *s* + 1…5 (8-bit signed).
+2. Search *i* downward from the stage's last entry: accept the first *i*
+   with *x*[*s*][*i*] = *x*[*s*][0], or with *g*[*s*][*i*] ≤ (*r* − *rest*,
+   as signed 8 bit) and *a* + *g*[*s*][*i*] ≤ *L*[*s*] + *o*.
+3. Result index *n*[*s*] = *x*[*s*][*i*]; *a* += *g*[*s*][*i*];
+   *r* −= *g*[*s*][*i*].
+4. After stage 3: if *r* mod 3 = 2, *r* += 1; then *r* = min(*r*, 30).
+
+Returns the indices *n*[0…5] and the achieved gain *a* − *o* (signed 8 bit).
+
+**Gain words** for indices *n* and flag *e*:
+
+- *A* = *n*[3] << 7 | *n*[2] << 4 | *n*[1] << 1;
+- *B* = *n*[5] << 8 | *n*[4] << 4 | (*e* ? `0x8` : `0x4`);
+- *P* = *n*[5] << 13 | *n*[4] << 10 | *n*[3] << 6 | *n*[2] << 3 | *n*[1].
+
+Procedure, with `PHY[0x19e]` bit 1 set (restored afterwards). Flags:
+*x* = board has an external LNA for the band (2.4 GHz: *boardflags2*
+bit 12; 5 GHz: bit 28); *h* = high-RSSI desense flag of step 5.8 (0 here);
+*e1* = *x* and *h*; *e2* = *x*; *t3* = 15; *t4* = 15 if *x*, else 25.
+
+For every enabled RX core *c* (core offset +0x200·c):
+
+1. split(*c*, `0x45`, *e1*): `PHY[0x6dc]` = *A*, `PHY[0x6dd]` = *B*,
+   table 7 entry `0xf9` + *c* (16 bit) = *P*. This is the initial gain.
+2. *a1* = split(*c*, `0x30`, *e1*) → `PHY[0x6de]` = *A*, `PHY[0x6df]` = *B*.
+3. *a2* = split(*c*, `0x23`, *e2*) → `PHY[0x6e0]`/`[0x6e1]`.
+4. split(*c*, *t4*, *e2*) → `PHY[0x6e4]`/`[0x6e5]`.
+5. *a3* = split(*c*, *t3*, 1) → `PHY[0x6e2]`/`[0x6e3]`.
+6. Let *G0* = *g*[0][`PHY[0x6dc]` bit 0] (eLNA gain at the initial gain)
+   and floor(*p*, *e*) = −66 (20 MHz), −63 (40 MHz), −60 (80 MHz), plus,
+   if *e*, *triso*[c] − *G0* × *byp*[c]; *byp*[c] = SROM
+   rxgains2gtrelnabypa*c* (MacBookPro11,1: 1 on all cores, deduced).
+   thr(*p*, *e*) = max(floor(*e*), −(*k* + *p*)) with *k* = 25, 22, 19 for
+   20, 40, 80 MHz.
+7. *m1* = min((*e1* ? *triso*[c] : 0) − 16 − *G0*, 23 − *a1*);
+   *m2* = min((*e2* ? *triso*[c] : 0) − 16 − *G0*, 23 − *a2*).
+8. 20 MHz: *lo* = ⌊(*m1* + thr(*a2*, *e2*)) / 2⌋,
+   *hi* = ⌊(*m2* + thr(*a3*, 1)) / 2⌋. 40/80 MHz:
+   *lo* = −⌊(−39 *m1* − 26 thr(*a2*, *e2*)) / 64⌋, likewise *hi* with
+   *m2* and thr(*a3*, 1). (Some boards use the weighted form on 20 MHz too;
+   not this one.)
+9. **Low clip detector** from *lo*: *v* = 10 × (*lo* + *G0* +
+   *g*[1][*n*1] + *g*[2][*n*2] + *g*[3][*n*3] + *g*[4][*n*4]), with
+   *n*1…*n*4 from step 1 (minus 10 × *triso*[c] if *h*). Thresholds
+   *T* = −40, −5, 20, 40, 55, 80, 100, 116. Level *j* = 0 if *v* < *T*[0];
+   7 if *v* > *T*[7]; else the nearest of the two thresholds around *v*
+   (ties go up). `PHY[0x6ee]` bits 0–1 = 0, 0, 1, 1, 1, 1, 2, 2 for
+   *j* = 0…7; radio `0x045` (core *c*): level 0, 1 bit 7 = (1, 0)[*j*];
+   levels 2–5 bits 8–9 = (1, 2, 0, 3)[*j* − 2]; levels 6, 7 bit 6 =
+   (1, 0)[*j* − 6]. (If *v* > *T*[7] + 20 and *n*4 > 0 and *n*5 < 7, the
+   gain moves one step from BiQuad 0 to BiQuad 1 in `PHY[0x6dd]`.)
+10. **High clip detector** from *hi*: *w* = 10 × (*hi* + *g*[0][0] −
+    (*g*[1][5] − *g*[1][*n*1])) (minus 10 × *triso*[c] if *h*). Base list
+    *U* = 0, 19, 35, 49, 60, 70, 80, 88, 95, 102, 109, 115; ranges
+    R0 = *U* − 340, R1 = *U* − 280, R2 = *V* − 220 with *V* = 0, 19, 35,
+    49, 60, 70, 80, 92, 105, 120, 130, 140 (2.4 GHz) or 0, 19, 35, 49, 60,
+    70, 80, 96, 113, 130, 155, 180 (5 GHz). If *w* ≤ R0[0]: range 0,
+    level 0. If *w* ≥ R2[11]: range 2, level 11. Else range 2 if
+    *w* > R1[11], 0 if *w* < R1[0], else 1; level = nearest threshold in
+    that range as above. `PHY[0x6ee]` bits 2–3 = range; radio `0x02c`
+    (5 GHz: `0x033`) bits 4–7 = level + 4.
+
+Observed on channel 1 (cores 0/1/2): `PHY[0x6dc]` `0x014a`, `PHY[0x6dd]`
+`0x0624`/`0x0634`/`0x0624`, table 7 `0xc8a5`/`0xcca5`/`0xc8a5`,
+`PHY[0x6df]` `0x0014`/`0x0024`/`0x0014`, `PHY[0x6e1]` `0x0048`,
+`PHY[0x6e2…0x6e5]` `0x011a`, `0x0018`, `0x011a`, `0x0018`; `PHY[0x6ee]`
+`0x0009`; radio `0x045` `0x70bf`/`0x73bf`/`0x70bf`, radio `0x02c`
+`0x60c1`/`0x60a1`/`0x60c1`.
+
+## Desense defaults (step 5.10)
+
+Without desense (the normal case; MAC suspended, `PHY[0x19e]` bit 1 set
+and restored):
+
+1. `PHY[0x324]`, `[0x330]`, `[0x321]`, `[0x32d]`, `[0x32a]`, `[0x336]`,
+   `[0x327]`, `[0x333]` bits 8–15 = `0x36`.
+2. `PHY[0x304]`, `[0x307]`, `[0x30a]`, `[0x30d]` = `0x4e51` (with
+   desense: `0x5f62`).
+3. 2.4 GHz only: `PHY[0x299]` = `0x4477`, `PHY[0x3c1]` = `0x0010`.
 
 ## Open points
 

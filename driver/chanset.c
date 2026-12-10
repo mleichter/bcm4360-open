@@ -891,6 +891,249 @@ static void rx_gain_stages(struct bcm4360_dev *dev, bool changed)
 	bcm4360_phy_mod(dev, 0x19e, 0x0002, g8);
 }
 
+/* --- chanset.md "Clip detectors" (step 5.9) --- */
+
+#define BYP_2G_MBP	1	/* SROM rxgains2gtrelnabypa0..2 (deduced; todo: read) */
+#define GS_N		6
+
+static const u8 gs_cnt[GS_N] = { 2, 6, 7, 10, 8, 8 };
+static const u8 gs_off[GS_N] = { 0x00, 0x08, 0x10, 0x20, 0x60, 0x70 };
+
+struct gain_stages {
+	s8 g[GS_N][10];
+	u8 x[GS_N][10];
+};
+
+static void gs_read(struct bcm4360_dev *dev, int c, struct gain_stages *st)
+{
+	int s, i;
+
+	for (s = 0; s < GS_N; s++)
+		for (i = 0; i < gs_cnt[s]; i++) {
+			st->g[s][i] = bcm4360_phy_table_read16(dev, 0x44 + 0x20 * c,
+							       gs_off[s] + i) & 0xff;
+			st->x[s][i] = bcm4360_phy_table_read16(dev, 0x45 + 0x20 * c,
+							       gs_off[s] + i) & 0xff;
+		}
+}
+
+/* split(c, t, e): returns achieved gain, indices in n[] */
+static s8 gain_split(const struct gain_stages *st, bool g5, u8 triso, u8 t,
+		     bool e, u8 *n)
+{
+	static const u8 lim2g[GS_N] = { 43, 43, 43, 52, 52, 100 };
+	static const u8 lim5g[GS_N] = { 47, 47, 47, 52, 52, 100 };
+	const u8 *lim = g5 ? lim5g : lim2g;
+	int o = e ? triso : 0, a = 0, s, j, i;
+	u16 r = o + t;
+
+	for (s = 0; s < GS_N; s++) {
+		s8 rest = 0;
+
+		for (j = s + 1; j < GS_N; j++)
+			rest += st->g[j][0];
+		for (i = gs_cnt[s] - 1; i > 0; i--) {
+			s8 gi = st->g[s][i];
+
+			if (st->x[s][i] == st->x[s][0] ||
+			    (gi <= (s8)(r - rest) && a + gi <= lim[s] + o))
+				break;
+		}
+		n[s] = st->x[s][i];
+		a += st->g[s][i];
+		r -= st->g[s][i];
+		if (s == 3) {
+			if (r % 3 == 2)
+				r++;
+			if (r > 30)
+				r = 30;
+		}
+	}
+	return (s8)(a - o);
+}
+
+static s8 gain_words(struct bcm4360_dev *dev, const struct gain_stages *st,
+		     int c, u16 reg, u8 t, bool e, bool init_gain)
+{
+	bool g5 = cs_is_5g(dev->chanspec);
+	u8 n[GS_N];
+	s8 a = gain_split(st, g5, triso_mbp[c], t, e, n);
+
+	bcm4360_phy_write(dev, phy_core(reg, c), n[3] << 7 | n[2] << 4 | n[1] << 1);
+	bcm4360_phy_write(dev, phy_core(reg + 1, c),
+			  n[5] << 8 | n[4] << 4 | (e ? 0x8 : 0x4));
+	if (init_gain) {
+		bcm4360_phy_write(dev, 0x00d, TBL_AFE);
+		bcm4360_phy_write(dev, 0x00e, 0xf9 + c);
+		bcm4360_phy_write(dev, 0x00f, n[5] << 13 | n[4] << 10 | n[3] << 6 |
+				  n[2] << 3 | n[1]);
+	}
+	return a;
+}
+
+/* nearest of two neighbouring thresholds, ties go up; -1 if outside */
+static int thr_level(const int *t, int n, int v)
+{
+	int k;
+
+	for (k = 0; k < n; k++)
+		if (t[k] <= v && v <= t[k + 1])
+			return (v - t[k] < t[k + 1] - v) ? k : k + 1;
+	return -1;
+}
+
+static void clip_lo(struct bcm4360_dev *dev, const struct gain_stages *st,
+		    int c, int lo, bool h)
+{
+	static const int t[8] = { -40, -5, 20, 40, 55, 80, 100, 116 };
+	static const u8 det[8] = { 0, 0, 1, 1, 1, 1, 2, 2 };
+	static const u8 val[8] = { 1, 0, 1, 2, 0, 3, 1, 0 };
+	u16 a = bcm4360_phy_read(dev, phy_core(0x6dc, c));
+	u16 b = bcm4360_phy_read(dev, phy_core(0x6dd, c));
+	int n1 = (a >> 1) & 7, n2 = (a >> 4) & 7, n3 = (a >> 7) & 15;
+	int n4 = (b >> 4) & 7, n5 = (b >> 8) & 7, v, j;
+	u16 reg = RADIO_CORE(0x045, c);
+
+	v = lo + st->g[0][a & 1] + st->g[1][n1] + st->g[2][n2] +
+	    st->g[3][n3] + st->g[4][n4];
+	if (h)
+		v -= triso_mbp[c];
+	v *= 10;
+	if (v < t[0]) {
+		j = 0;
+	} else if (v > t[7]) {
+		j = 7;
+		if (v - t[7] > 20 && n4 && n5 != 7) {
+			bcm4360_phy_mod(dev, phy_core(0x6dd, c), 0x0070, (n4 - 1) << 4);
+			bcm4360_phy_mod(dev, phy_core(0x6dd, c), 0x0700, (n5 + 1) << 8);
+		}
+	} else {
+		j = thr_level(t, 7, v);
+	}
+	bcm4360_phy_mod(dev, phy_core(0x6ee, c), 0x0003, det[j]);
+	if (j < 2)
+		bcm4360_radio_mod(dev, reg, 0x0080, val[j] << 7);
+	else if (j < 6)
+		bcm4360_radio_mod(dev, reg, 0x0300, val[j] << 8);
+	else
+		bcm4360_radio_mod(dev, reg, 0x0040, val[j] << 6);
+}
+
+static void clip_hi(struct bcm4360_dev *dev, const struct gain_stages *st,
+		    int c, int hi, bool h)
+{
+	static const u8 u[12] = { 0, 19, 35, 49, 60, 70, 80, 88, 95, 102, 109, 115 };
+	static const u8 v2g[12] = { 0, 19, 35, 49, 60, 70, 80, 92, 105, 120, 130, 140 };
+	static const u8 v5g[12] = { 0, 19, 35, 49, 60, 70, 80, 96, 113, 130, 155, 180 };
+	bool g5 = cs_is_5g(dev->chanspec);
+	const u8 *vv = g5 ? v5g : v2g;
+	int r0[12], r1[12], r2[12], *rt, w, i, rng, lvl;
+	u16 a = bcm4360_phy_read(dev, phy_core(0x6dc, c));
+
+	for (i = 0; i < 12; i++) {
+		r0[i] = u[i] - 340;
+		r1[i] = u[i] - 280;
+		r2[i] = vv[i] - 220;
+	}
+	w = hi + st->g[0][0] - (st->g[1][5] - st->g[1][(a >> 1) & 7]);
+	if (h)
+		w -= triso_mbp[c];
+	w *= 10;
+	if (w <= r0[0]) {
+		rng = 0;
+		lvl = 0;
+	} else if (w >= r2[11]) {
+		rng = 2;
+		lvl = 11;
+	} else {
+		rng = w > r1[11] ? 2 : w < r1[0] ? 0 : 1;
+		rt = rng == 2 ? r2 : rng ? r1 : r0;
+		lvl = thr_level(rt, 11, w);
+		if (lvl < 0)
+			lvl = 11;
+	}
+	bcm4360_phy_mod(dev, phy_core(0x6ee, c), 0x000c, rng << 2);
+	bcm4360_radio_mod(dev, RADIO_CORE(g5 ? 0x033 : 0x02c, c), 0x00f0,
+			  (lvl + 4) << 4);
+}
+
+static int clip_floor(struct bcm4360_dev *dev, int c, s8 p, bool e, s8 g0)
+{
+	static const s8 base[3] = { -66, -63, -60 };
+	static const u8 k[3] = { 25, 22, 19 };
+	u16 bw = dev->chanspec & CS_BW_MASK;
+	int b = bw == CS_BW_20 ? 0 : bw == CS_BW_40 ? 1 : 2;
+	int f = base[b];
+
+	if (e)
+		f += triso_mbp[c] - g0 * BYP_2G_MBP;
+	return max(f, -(k[b] + p));
+}
+
+static void clip_detectors(struct bcm4360_dev *dev)
+{
+	bool g5 = cs_is_5g(dev->chanspec);
+	bool x = g5 ? false : EXT_LNA_2G_MBP;	/* todo: 5 GHz ext LNA flag */
+	bool h = false, e1 = x && h, e2 = x;
+	bool b20 = (dev->chanspec & CS_BW_MASK) == CS_BW_20;
+	u8 t3 = 15, t4 = x ? 15 : 25;
+	struct gain_stages st;
+	u16 g8;
+	int c;
+
+	g8 = bcm4360_phy_read(dev, 0x19e);
+	phy_set(dev, 0x19e, 0x0002);
+	for (c = 0; c < BCM4360_RF_CORES; c++) {
+		s8 a1, a2, a3, g0;
+		int m1, m2, f1, f2, lo, hi;
+
+		gs_read(dev, c, &st);
+		gain_words(dev, &st, c, 0x6dc, 0x45, e1, true);
+		a1 = gain_words(dev, &st, c, 0x6de, 0x30, e1, false);
+		a2 = gain_words(dev, &st, c, 0x6e0, 0x23, e2, false);
+		gain_words(dev, &st, c, 0x6e4, t4, e2, false);
+		a3 = gain_words(dev, &st, c, 0x6e2, t3, true, false);
+
+		g0 = st.g[0][bcm4360_phy_read(dev, phy_core(0x6dc, c)) & 1];
+		f1 = clip_floor(dev, c, a2, e2, g0);
+		f2 = clip_floor(dev, c, a3, true, g0);
+		m1 = min((e1 ? triso_mbp[c] : 0) - 16 - g0, 23 - a1);
+		m2 = min((e2 ? triso_mbp[c] : 0) - 16 - g0, 23 - a2);
+		if (b20) {
+			lo = (m1 + f1) >> 1;
+			hi = (m2 + f2) >> 1;
+		} else {
+			lo = -((-39 * m1 - 26 * f1) >> 6);
+			hi = -((-39 * m2 - 26 * f2) >> 6);
+		}
+		clip_lo(dev, &st, c, lo, h);
+		clip_hi(dev, &st, c, hi, h);
+	}
+	bcm4360_phy_mod(dev, 0x19e, 0x0002, g8);
+}
+
+/* --- chanset.md "Desense defaults" (step 5.10) --- */
+
+static void desense_defaults(struct bcm4360_dev *dev)
+{
+	static const u16 crs[8] = { 0x324, 0x330, 0x321, 0x32d,
+				    0x32a, 0x336, 0x327, 0x333 };
+	u16 g8;
+	int i;
+
+	g8 = bcm4360_phy_read(dev, 0x19e);
+	phy_set(dev, 0x19e, 0x0002);
+	for (i = 0; i < 8; i++)
+		bcm4360_phy_mod(dev, crs[i], 0xff00, 0x3600);
+	for (i = 0; i < 4; i++)
+		bcm4360_phy_write(dev, 0x304 + 3 * i, 0x4e51);
+	if (!cs_is_5g(dev->chanspec)) {
+		bcm4360_phy_write(dev, 0x299, 0x4477);
+		bcm4360_phy_write(dev, 0x3c1, 0x0010);
+	}
+	bcm4360_phy_mod(dev, 0x19e, 0x0002, g8);
+}
+
 static int chan_fw_get(struct bcm4360_dev *dev, struct chan_fw *f)
 {
 	struct device *d = &dev->pdev->dev;
@@ -1026,7 +1269,9 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		elna_shm(dev);
 	chan_phy_setup(dev, &chfw, rec, phyrev);
 	rx_gain_stages(dev, init || band_chg || bw_chg);
-	/* todo: chanset.md step 5.9 */
+	clip_detectors(dev);
+	desense_defaults(dev);
+	/* todo: chanset.md step 5.11 */
 
 	/* 6. release */
 	crs_release(dev);
@@ -1062,6 +1307,16 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		 bcm4360_phy_table_read16(dev, 0x44, 0x08),
 		 bcm4360_phy_table_read16(dev, 0x64, 0x00),
 		 bcm4360_phy_table_read16(dev, 0x0b, 0x13));
+	dev_info(&dev->pdev->dev,
+		 "clip (trace): phy[0x6dc/0x8dd/0x6df/0x6e1/0x6e5/0x6ee] %04x/%04x/%04x/%04x/%04x/%04x (014a/0634/0014/0048/0018/0009) tbl7[0xfa] %04x (cca5) radio[0x245/0x22c] %04x/%04x (73bf/60a1) phy[0x304/0x324/0x299] %04x/%04x/%04x (4e51/3636/4477)\n",
+		 bcm4360_phy_read(dev, 0x6dc), bcm4360_phy_read(dev, 0x8dd),
+		 bcm4360_phy_read(dev, 0x6df), bcm4360_phy_read(dev, 0x6e1),
+		 bcm4360_phy_read(dev, 0x6e5), bcm4360_phy_read(dev, 0x6ee),
+		 bcm4360_phy_table_read16(dev, TBL_AFE, 0xfa),
+		 bcm4360_radio_read(dev, RADIO_CORE(0x045, 1)),
+		 bcm4360_radio_read(dev, RADIO_CORE(0x02c, 1)),
+		 bcm4360_phy_read(dev, 0x304), bcm4360_phy_read(dev, 0x324),
+		 bcm4360_phy_read(dev, 0x299));
 	dev_info(&dev->pdev->dev,
 		 "chan (trace): phy[0x19a/0x1603/0x371/0x324/0x0ec] %04x/%04x/%04x/%04x/%04x (cccd/91c3/03c9/3636/0b54) tbl7[0x3cd] %04x (02d3)\n",
 		 bcm4360_phy_read(dev, 0x19a), bcm4360_phy_read(dev, 0x603),
