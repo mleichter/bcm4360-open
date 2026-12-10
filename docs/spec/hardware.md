@@ -82,3 +82,9 @@ hardware:
   **not** needed for this. Scratch word 9 read `0x005f` right after the start
   (proprietary driver: `0x5778`, read later, after clearing the receive
   address match table).
+- the post-start stage (phase 7): receive address match table cleared and all
+  610 initial values written. Read-back matches the image: shared word 5 =
+  `0x000000b4` (the image writes it twice, `0x002a0000` first), template
+  word 0 = `0x94`. Afterwards MAC control reads `0x84020402`: bit 31 (G-mode
+  in `b43` naming) was set by the running microcode, since the initial values
+  do not write MAC control.

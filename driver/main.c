@@ -449,7 +449,7 @@ static int bcm4360_post_start(struct bcm4360_dev *dev, struct bcm4360_core *d11)
 	bcm4360_write32(dev, base + D11_SHM_CONTROL, bcm4360_shm_ctl(SHM_SCRATCH, 9));
 	scratch = bcm4360_read16(dev, base + D11_SHM_DATA);
 	dev_info(&dev->pdev->dev,
-		 "after initvals: shm[5] %08x (expect 002a0000), tmpl[0] %08x, scratch[9] %04x, macctl %08x, irq reason %08x\n",
+		 "after initvals: shm[5] %08x (expect 000000b4), tmpl[0] %08x (expect 00000094), scratch[9] %04x, macctl %08x, irq reason %08x\n",
 		 shm5, tmpl0, scratch, bcm4360_read32(dev, base + D11_MACCTL),
 		 bcm4360_read32(dev, base + D11_IRQ_REASON));
 	return 0;
