@@ -118,7 +118,7 @@ change nothing.
 1. Restore bits 1 and 0 of `PHY[0x19e]` from *g* (bit 1 first).
 2. With the init flag: **init-only PHY settings**, then **analog filters
    and channel tables** (sections below).
-3. If band changed: **band-dependent settings** (todo).
+3. If band changed: **band-dependent settings** (section below).
 4. If bandwidth changed: **bandwidth-dependent settings** (todo).
 5. Channel-dependent PHY setup from the tuning record (todo).
 6. Further steps (todo, in this order): channel smoothing, RX/TX filter and
@@ -285,11 +285,74 @@ Observed: `PHY[0x40a]` `0x0290` → `0x0390`, `PHY[0x418]` stays `0x0010`,
 chip control `0x0` → `0x8` → `0x01000008`, GPIO output enable stays
 `0xa7`.
 
+## Band-dependent settings (step 5.3)
+
+For radio 2069, phyrev 0/1, chip `0x4360`. *txmask* is the TX core mask
+(bit *n* = core *n*; 7 on the MacBookPro11,1).
+
+1. Save *g3* = `PHY[0x19e]`; set bit 1.
+2. Band registers:
+
+   | | 2.4 GHz | 5 GHz |
+   |---|---|---|
+   | `PHY[0x1ec]` | `0x0002` | `0x9c40` (40000) |
+   | `PHY[0x2e4]` bits 8–13 | `0x0f` | `0x08` |
+
+3. **TX gain table**: write table `0x20`, 48-bit entries, 128 entries from
+   offset 0. The table depends on band, PA type and radio revision; it is
+   not part of this specification. For radio revision 4 with external PAs
+   (board setting *extpagain* ≠ 2 for the band; the MacBookPro11,1 has
+   external PAs) and *boardflags3* bits 4–6 = 0, the driver uses records
+   T0 (2.4 GHz) and T1 (5 GHz) of `acphy-txgain-2069r4.bin`
+   ([phy-tables.md](phy-tables.md)). Internal PAs and other revisions use
+   other tables (todo).
+4. Table 7 entry `0x18e` is written only for two board types (not the
+   MacBookPro11,1; todo).
+5. For each core: set bit 2 of `PHY[0x727]`, clear bit 4 of `PHY[0x73c]`
+   (+ core offset).
+6. **TSSI detector path**:
+   1. Set bit 0 of `radio[0x548]`; `radio[0x549]` = `radio[0x54a]` =
+      `radio[0x54b]` = `radio[0x54c]` = 0.
+   2. Clear bit 0 of `radio[0x40b]`.
+   3. For each core *c* in *txmask* (per-core radio registers add
+      `0x200 × c`):
+      1. `radio[0x01a]` bits 4–7 = 1 (radio major revision ≠ 0 on 5 GHz:
+         3); set bit 2 of `radio[0x01a]`.
+      2. Core 0: `radio[0x54b]` bits 8–15 = 1. Core 1: `radio[0x54b]` bits
+         0–7 = 1. Core 2: `radio[0x54c]` bits 8–15 = 1. (Not per-core
+         registers.)
+      3. `radio[0x01a]` bits 8–9 = 0; clear bit 1 of `radio[0x017]`.
+      4. Radio major revision 0: clear bit 2 of `radio[0x01f]`; set bit 8
+         of `radio[0x170]`.
+7. Hardware ACI detector setup (see above) with *enable* = board flag for
+   ACI detection (0 here) and *board* = 0, so only its step 1 runs.
+8. For each core: `PHY[0x729]` bit 12 = board flag for ACI "w2nb" (0 here);
+   set bit 12 of `PHY[0x721]` (+ core offset). (With the flag set, also
+   `radio[0x033]` bits 12–15 per core; todo.)
+9. **Clear TX IQ/LO coefficients**: for each core *c*: table `0x0c`
+   entries `0x60 + 4c` and `0x61 + 4c` = 0, entry `0x62 + 4c` = 0;
+   `radio[0x002]`…`radio[0x005]` (+ core offset) = 0;
+   `PHY[0x6a0]` = `PHY[0x6a1]` = 0 (+ core offset).
+10. phyrev < 2: with *f* = a software flag (0 here):
+
+    | | *f* = 0 | *f* ≠ 0 |
+    |---|---|---|
+    | `PHY[0x2d1]` bits 4–7 | 4 | 2 |
+    | `PHY[0x2d1]` bits 8–11 | 4 | 0 |
+    | `PHY[0x2d2]` bits 4–7 | 4 | 2 |
+    | `PHY[0x2d2]` bits 8–11 | 4 | 2 |
+
+11. Restore bit 1 of `PHY[0x19e]` from *g3*.
+
+Observed: `PHY[0x2e4]` `0x0420` → `0x0f20`; `radio[0x01a]`
+`0x0004` → `0x0014`; `radio[0x54b]` → `0x0101`, `radio[0x54c]` → `0x0100`;
+`PHY[0x2d1]` `0x2024` → `0x2444`, `PHY[0x2d2]` `0x2224` → `0x2444`.
+
 ## Open points
 
 - SPROM fields *femctrl*, *boardflags2*, *boardflags3* and the ACI board
   flag; the values above are those of the MacBookPro11,1.
-- Steps 5.3–5.6 (band and bandwidth settings, channel PHY setup, TX power,
+- Steps 5.4–5.6 (bandwidth settings, channel PHY setup, TX power,
   RX gain error).
 - MAC bandwidth programming on a bandwidth change.
 - Reset CCA variant for phyrev 2, 5, 6.

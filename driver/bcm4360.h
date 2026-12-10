@@ -19,6 +19,7 @@
 #define BCM4360_FW_PHYTABLES	"bcm4360-open/acphy-tables-rev0.bin"
 #define BCM4360_FW_TUNING	"bcm4360-open/chan-tuning-2069r4.bin"
 #define BCM4360_FW_CHANSET	"bcm4360-open/acphy-chanset-rev0.bin"
+#define BCM4360_FW_TXGAIN	"bcm4360-open/acphy-txgain-2069r4.bin"
 #define BCM4360_UCODE_SIZE	43400
 
 /* --- backplane and enumeration ROM (spec: bring-up.md phases 1-3) --- */

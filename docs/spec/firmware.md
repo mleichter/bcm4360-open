@@ -57,7 +57,7 @@ their SHA-256 checksums and writes `ucode42.bin`, `initvals42.bin`,
 (assembled from the driver's table list, format in
 [phy-tables.md](phy-tables.md)) and `acphy-chanset-rev0.bin` (constant
 table writes of the channel set, same format, records listed in
-[chanset.md](chanset.md); partly unnamed static data, located by section
+[chanset.md](chanset.md)) and `acphy-txgain-2069r4.bin` (TX gain tables; partly unnamed static data, located by section
 offset and pinned by the checksum):
 
 ```sh

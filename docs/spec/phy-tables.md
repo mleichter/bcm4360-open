@@ -95,3 +95,18 @@ points listed in [chanset.md](chanset.md#analog-filters-and-channel-tables-step-
 
 **Verified:** all nine records match the traced writes of the channel set.
 C0 is the front-end control map for femctrl 2, sub 1 (MacBookPro11,1).
+
+## TX gain tables `acphy-txgain-2069r4.bin`
+
+Same format, two records of table `0x20` with **48-bit** entries (three
+little-endian 16-bit words each, written as described in
+[register-access.md](register-access.md#phy-tables)), 128 entries from
+offset 0:
+
+| Record | Use |
+|---|---|
+| T0 | 2.4 GHz, radio revision 4, external PA |
+| T1 | 5 GHz, radio revision 4, external PA |
+
+**Verified:** T0 matches all 384 traced words of the channel set on
+channel 1. T1 is not traced yet.

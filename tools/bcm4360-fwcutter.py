@@ -70,6 +70,12 @@ CHANSET_SETS = {
         ((".data", 0xda000), 0x07, 16, 0x000, 16),	# phyrev 0/1
         (("acphy_txv_for_spexp", 0), 0x10, 32, 0x4c4, 243),
     ]),
+    # TX gain tables, radio rev 4, external PA (chanset.md step 5.3)
+    "acphy-txgain-2069r4.bin": (
+        "26a2624d0fd3a227404dc48ee0d78fc90e19038c38715756de6d922bdcd32ddd", [
+        (("acphy_txgain_epa_2g_2069rev4", 0), 0x20, 48, 0x000, 128),
+        (("acphy_txgain_epa_5g_2069rev4", 0), 0x20, 48, 0x000, 128),
+    ]),
 }
 
 SHT_SYMTAB = 2
@@ -250,7 +256,9 @@ def extract(path):
         images[outname] = data
     for outname, (digest, records) in CHANSET_SETS.items():
         data = build_chanset_set(elf, sections, syms, records)
-        check_digest(outname, data, digest)
+        got = check_digest(outname, data, digest)
+        if digest is None:
+            print(f"{outname}: sha256 {got} (not pinned)")
         images[outname] = data
     return images
 

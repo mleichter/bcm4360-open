@@ -12,6 +12,7 @@
 #define PHY_TBL_OFF		0x00e
 #define PHY_TBL_LO		0x00f
 #define PHY_TBL_HI		0x010
+#define PHY_TBL_WIDE		0x011	/* entries wider than 32 bits */
 #define PHY_TBL_INIT_GATE	0x19e	/* bit 1 held during table load */
 
 #define ACPT_MAGIC		0x54504341
@@ -43,7 +44,7 @@ static const struct acpt_rec *acpt_next(const struct firmware *fw, size_t *pos)
 		return NULL;
 	r = (const struct acpt_rec *)(fw->data + *pos);
 	width = le16_to_cpu(r->width);
-	if (width != 8 && width != 16 && width != 32)
+	if (width != 8 && width != 16 && width != 32 && width != 48)
 		return NULL;
 	if (le32_to_cpu(r->count) == 0 || le32_to_cpu(r->count) > 4096 ||
 	    le32_to_cpu(r->offset) > 0xffff)
@@ -89,8 +90,18 @@ void bcm4360_phy_table_write_rec(struct bcm4360_dev *dev, const struct acpt_rec 
 	bcm4360_phy_write(dev, PHY_TBL_ID, le16_to_cpu(r->id));
 	bcm4360_phy_write(dev, PHY_TBL_OFF, le32_to_cpu(r->offset));
 	for (i = 0; i < n; i++) {
-		u32 v = acpt_entry(r, i);
+		u32 v;
 
+		if (le16_to_cpu(r->width) == 48) {
+			/* register-access.md: word 0 via 0x011, then the data port */
+			const u8 *e = r->data + 6 * i;
+
+			bcm4360_phy_write(dev, PHY_TBL_WIDE, get_unaligned_le16(e));
+			d11_write16(dev, D11_PHY_DATA, get_unaligned_le16(e + 2));
+			d11_write16(dev, D11_PHY_DATA, get_unaligned_le16(e + 4));
+			continue;
+		}
+		v = acpt_entry(r, i);
 		if (le16_to_cpu(r->width) == 32)
 			bcm4360_phy_write(dev, PHY_TBL_HI, v >> 16);
 		bcm4360_phy_write(dev, PHY_TBL_LO, v & 0xffff);
@@ -149,8 +160,8 @@ static void phy_tables_verify(struct bcm4360_dev *dev, const struct firmware *fw
 		for (k = i + 1; k < n; k++)
 			if (le16_to_cpu(recs[k]->id) == id)
 				break;
-		if (le16_to_cpu(r->width) == 32 || k < n)
-			continue;	/* 32-bit, or overwritten by a later record */
+		if (le16_to_cpu(r->width) >= 32 || k < n)
+			continue;	/* 32-bit or wider, or overwritten later */
 		ntbl++;
 		for (j = 0; j < le32_to_cpu(r->count); j++) {
 			u16 got = bcm4360_phy_table_read16(dev, id, le32_to_cpu(r->offset) + j);
