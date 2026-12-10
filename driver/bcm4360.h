@@ -282,5 +282,6 @@ void bcm4360_phy_table_write16(struct bcm4360_dev *dev, u16 id, u16 off, u16 val
 /* chanset.c: channel set (chanset.md) */
 #define BCM4360_CS_2G_20(ch)	(0x1000 | (ch))
 int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init);
+int bcm4360_set_channel(struct bcm4360_dev *dev, u16 cs);
 
 #endif /* BCM4360_H */

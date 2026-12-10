@@ -812,6 +812,29 @@ each core *c*:
 Observed on channel 1, index 64: words (`0x003f`, `0xcfff`, `0xa707`) →
 table 7 `0xff00`, `0x07cf`, `0x00a7`; table `0x0c` `0x003f`.
 
+## Channel change at runtime
+
+Compared in the trace: the first channel set (channel 1, init flag) and the
+change to channel 2 that follows (same band and bandwidth, no init flag).
+The channel-2 sequence is the channel-1 sequence minus the parts this
+document makes conditional (init-only settings, analog filters, band and
+bandwidth settings, eLNA bypass parameters, the `PHY[0x728]` pulse, the
+gain tables at offset `0x20` and `PHY[0x73b]`/`[0x726]` of step 5.8, the
+radio calibration poll); everything else differs only in values.
+
+MAC side, before the channel set:
+
+1. Force the HT clock: D11 clock control (`0x1e0`) bit 1 = 1 (wl releases
+   it again after its periodic calibrations; a driver that keeps it set from
+   bring-up does nothing here).
+2. Shared memory byte `0x0a0` = the new chanspec (the same word that
+   bring-up phase 9a sets to `0x1001`).
+
+With hardware TX power control running (the normal case after the first
+channel set; `PHY[0x070]` bits 13–15 all set), step 5.13 saves the current
+per-core indices (observed `0x14`, `0x14`, `0x14` from `PHY[0x640]`,
+`[0x840]`, `[0xa40]`) and step 5.15 writes them back to `PHY[0x644]` etc.
+
 ## Open points
 
 - Board values come from the SPROM ([srom.md](srom.md)); only the

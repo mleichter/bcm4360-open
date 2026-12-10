@@ -1474,3 +1474,13 @@ out:
 	release_firmware(fw);
 	return err;
 }
+
+/*
+ * chanset.md "Channel change at runtime": MAC side, then the PHY channel set
+ * without the init flag. The HT clock stays forced from bring-up.
+ */
+int bcm4360_set_channel(struct bcm4360_dev *dev, u16 cs)
+{
+	bcm4360_shm_write16(dev, SHM_SHARED, 0x0a0, cs);
+	return bcm4360_chanset(dev, cs, false);
+}

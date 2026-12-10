@@ -13,6 +13,7 @@
  *   9  radio power-up, regulator start, RC calibration
  *  10  PHY initialisation up to the first channel set (phy-init.md 1-4)
  *  11  first channel set to channel 1, as far as chanset.md specifies it
+ *  12  then change to channel 2 at runtime (no init flag)
  *
  * Nothing is transmitted and no receive buffer is posted at any stage.
  */
@@ -22,7 +23,7 @@
 
 static int stage;
 module_param(stage, int, 0444);
-MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10 or 11");
+MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10, 11 or 12");
 
 static void bcm4360_teardown(struct bcm4360_dev *dev)
 {
@@ -118,7 +119,11 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 	err = bcm4360_phy_init_early(dev);
 	if (err || stage < 11)
 		return err;
-	return bcm4360_chanset(dev, BCM4360_CS_2G_20(1), true);
+	err = bcm4360_chanset(dev, BCM4360_CS_2G_20(1), true);
+	if (err || stage < 12)
+		return err;
+	/* stage 12: channel change at runtime (chanset.md) */
+	return bcm4360_set_channel(dev, BCM4360_CS_2G_20(2));
 }
 
 static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
@@ -126,8 +131,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	struct bcm4360_dev *dev;
 	int err;
 
-	if (stage < 0 || stage > 11) {
-		dev_err(&pdev->dev, "stage must be 0-11\n");
+	if (stage < 0 || stage > 12) {
+		dev_err(&pdev->dev, "stage must be 0-12\n");
 		return -EINVAL;
 	}
 
