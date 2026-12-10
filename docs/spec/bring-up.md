@@ -236,15 +236,110 @@ index (`byte offset >> 2`); bit 1 of the byte offset selects the low
 Then the band-specific initial values are written (firmware.md), followed by
 phase 9.
 
-## Phase 9: radio power-up (observed, details todo)
+## Phase 9: radio power-up and RC calibration (observed)
 
-- PHY: clear a set of RF overrides (`PHY[0x415]`, `0x728`, …), `PHY[0x720]`
-  = `0x03ff`.
-- Radio: 19 writes of power-up defaults starting at `radio[0x63a]`, then a
-  step sequence on `radio[0x96b]` (`0x0800`, `0x4800`, `0xc800`, `0xd800`,
-  `0xd804`) and per-core register groups at `0x0xx`, `0x2xx`, `0x4xx`.
+Runs after the band-specific initial values. Radio registers are those of the
+2069 radio revision 4 (`radio[0]` = `0x0004`, `radio[1]` = `0x2069`). Per-core
+radio registers repeat every `0x200` (core *c* at `r | c << 9`); "per core"
+below means cores 0–2. `|=` and `&=` are read-modify-write.
 
-Then the AC-PHY initialisation runs ([phy-init.md](phy-init.md)).
+### 9a. Preamble (meaning todo)
+
+1. Shared memory byte `0xa0` = `0x1001`.
+2. `0x3e6` = `0x0000`.
+3. BAR0 offset `0x3144` (ChipCommon window, register `0x144`), bracketed
+   by writing `0x0` and then `0x40000000` to `0x3140`: first `0x1000`, then,
+   in a second bracket, `0x1200`.
+
+### 9b. Power-up sequence
+
+1. Save `PHY[0x728]` (*o*) and `PHY[0x408]` (*c* = value `& 0xfc38`).
+2. `PHY[0x415]` = 0, `PHY[0x40e]` = 0, `PHY[0x40c]` = `0x2000`,
+   `PHY[0x408]` = *c*, `PHY[0x417]` = 0, `PHY[0x416]` = `0x000d`,
+   `PHY[0x728]` = *o* `& 0x7e7f`, `PHY[0x720]` |= `0x0180`.
+3. Reset pulse: `PHY[0x408]` = *c*, then *c* `| 1`, wait 1 µs, then *c*.
+4. Power-up defaults for radio revision 4, written in this order:
+
+   | Register | Value | Register | Value |
+   |---|---|---|---|
+   | `0x63a` | `0x0000` | `0x115` | `0x3337` |
+   | `0x63d` | `0x000f` | `0x117` | `0x1337` |
+   | `0x645` | `0x3000` | `0x718` | `0x7777` |
+   | `0x646` | `0x0303` | `0x71c` | `0x1000` |
+   | `0x647` | `0x36e2` | `0x726` | `0x0100` |
+   | `0x649` | `0x6000` | `0x727` | `0x0002` |
+   | `0x64a` | `0x0003` | `0x761` | `0x0100` |
+   | `0x65e` | `0x0ff4` | `0x407` | `0x8382` |
+   | `0x666` | `0x0b2d` | `0x55e` | `0x0020` |
+   | `0x667` | `0x03ff` | | |
+
+5. Board-specific: `0x885` = `0x0700`, `0x8e9` = `0x01ce`, `0x8ea` = `0x00ff`,
+   `0x8ec` = `0x06ff`, `0x972` = `0x0600` (observed right after the table;
+   source todo).
+6. `radio[0x96b]` |= `0x0800`, `|= 0x4000`; `radio[0x96c]` |= `0x0800`;
+   `radio[0x96b]` |= `0x8000`, `|= 0x1000`, `|= 0x0004`
+   (→ `0xd804`).
+7. `radio[0x407]` |= `0x0002`; `radio[0x55e]` |= `0x0010`.
+8. Per core: `radio[0x126]` bits 8–9 = 1; `radio[0x127]` bits 0–1 = 2;
+   `radio[0x06f]` &= ~`0x0007` (three single-bit clears: `0x4`, `0x1`, `0x2`);
+   `radio[0x065]` &= ~`0x0001`.
+9. `radio[0x40c]` &= ~`0x0010`; `PHY[0x408]` = *c* `| 6`; wait 100 µs;
+   `radio[0x40c]` |= `0x0010`.
+10. `PHY[0x417]` = `0x000d`; `PHY[0x408]` = *c* `| 2`; `PHY[0x728]` = *o*
+    `| 0x0180`; wait 100 µs; `PHY[0x417]` = `0x0004`; `PHY[0x728]` = *o*
+    `& 0xfeff`.
+11. `PHY[0x16b]` &= ~`0x0400`; wait 3 µs; `PHY[0x175]` = 0; wait 3 µs.
+
+### 9c. Radio regulator start (meaning inferred)
+
+1. `radio[0x8ea]` |= `0x0040`, `|= 0x0080`; `radio[0x8ed]` &= ~`0x0600`,
+   `&= ~0x1800`.
+2. `radio[0x548]` |= `0x0001`; `radio[0x549]` … `radio[0x54c]` = 0.
+3. `radio[0x40b]` &= ~1; wait 1 µs; `radio[0x40b]` |= 1.
+4. Poll `radio[0x40b]` bit 3 every 10 µs, at most 100 times (observed:
+   `0x0189` on the first read).
+5. `radio[0x548]` &= ~1; `radio[0x8ea]` &= ~`0x0040`, `&= ~0x0080`;
+   `radio[0x40b]` &= ~1.
+
+### 9d. RC calibration (three passes)
+
+Before the passes: `radio[0x8ea]` |= `0x0080`; `radio[0x8ed]` bits 9–10 = 2.
+
+| Pass | `radio[0x410]` bit 12 | `radio[0x410]` bits 3–4 | `radio[0x411]` bits 8–15 | `radio[0x412]` |
+|---|---|---|---|---|
+| 0 | 1 | 0 | `0x1c` | `0x014a` |
+| 1 | 0 | 2 | `0x70` | `0x0101` |
+| 2 | 0 | 1 | `0x40` | `0x011a` |
+
+Each pass:
+
+1. Set the fields in the table. Pass 2 only: per core `radio[0x11d]` &=
+   ~`0x0004`, `radio[0x171]` |= `0x2000`.
+2. `radio[0x410]` &= ~1; wait 1 µs; `radio[0x410]` |= 1; wait 35 µs;
+   `radio[0x411]` |= 1.
+3. Poll `radio[0x413]` bit 4 every 100 µs, at most 100 times (observed: done
+   after five reads).
+4. `radio[0x411]` &= ~1.
+5. Result, if done:
+   - pass 0: (`radio[0x415]` − `radio[0x414]`) × `0xc1` >> 8, kept in
+     software (observed `0xb86` − `0xaac` → 164; use todo);
+   - pass 1: *r* = `radio[0x416]` & `0x1f` (observed 10); per core
+     `radio[0x126]` bits 0–4 = *r* and `radio[0x043]` bits 0–4 = *r*;
+   - pass 2: (`radio[0x416]` >> 5) & `0x1f` kept in software (observed 15);
+     per core `radio[0x171]` &= ~`0x2000`.
+6. `radio[0x410]` &= ~1.
+
+After the passes: `radio[0x8ea]` &= ~`0x0080`.
+
+The constant `0xc1` and the table above are for radio revision 4; for other
+revisions the proprietary driver uses `0xa0`, or `0x9e` with a 37.4 MHz
+crystal and different `0x412` values (`0x22d`, `0x0f0`, `0x10a`).
+
+### 9e. End
+
+The trace continues with `PHY[0x1b0]` |= `0x8000` and PMU regulator control
+register 0 bits 20–24 = 2, which are steps 1–2 of the AC-PHY initialisation
+([phy-init.md](phy-init.md)).
 
 ## Open points
 

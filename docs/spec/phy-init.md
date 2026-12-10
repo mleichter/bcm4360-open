@@ -1,7 +1,7 @@
 # AC-PHY initialisation sequence
 
 What the PHY init does on the BCM4360, in order. It runs after the MAC core
-is up and the radio is powered (both todo), and ends with the PHY tuned to the
+is up and the radio is powered ([bring-up.md](bring-up.md), phases 7–9), and ends with the PHY tuned to the
 current channel.
 
 Notation:
