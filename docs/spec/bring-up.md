@@ -133,13 +133,17 @@ todo.
 
 ### After the start
 
-1. Zero the receive address match table: 128 words, routing 4.
-2. Read scratch word 9 (`0x5778` on this hardware; meaning todo).
-3. Template RAM: zero-fill and three 18-word templates at `0x700`, `0x200`,
-   `0x480`.
-4. Write the 610 initial-values entries, later the 73 band-specific entries
-   (see firmware.md). Shared-memory writes (batches of 36, 33 and 47 words)
-   are interleaved; their source is todo.
+1. Clear the receive address match table: for each word *n* = 0…127,
+   shared-memory control = `(4 << 16) | n`, then write `0` to `0x164`.
+2. (Read scratch word 9; `0x5778` here. Not needed, meaning todo.)
+3. Write the initial-values image (firmware.md), all 610 entries in order.
+
+Everything else in this stretch of the trace comes from the initial-values
+image itself: 416 of its entries are shared-memory writes through
+`0x160`/`0x164`/`0x166` (MAC parameters), and its `0x130`/`0x134` entries
+fill the template RAM. A driver adds nothing of its own here.
+
+The band-specific initial values are written later, after phase 8.
 
 ## Phase 8: MAC configuration and DMA (observed)
 

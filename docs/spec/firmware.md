@@ -28,6 +28,10 @@ A list of 8-byte little-endian entries, terminated by an entry with offset
 | 4–7 | value (for width 2, the low 16 bits) |
 
 Each entry is one write to the D11 core's MMIO registers, in list order.
+Offsets stay below `0x1000` and are aligned to their width. The image for
+revision 42 does not touch MAC control, the clock register or the DMA
+engines; it programs shared memory indirectly (416 of 610 entries go to the
+shared-memory control/data registers) and fills the template RAM.
 
 ## Policy for this project
 

@@ -13,8 +13,9 @@
  *    PHY version and the radio ID registers.
  *  - ucode=1 (implies active): phase 7. Uploads the microcode from
  *    /lib/firmware/bcm4360-open/ucode42.bin, starts the PSM and waits for
- *    the "MAC suspended" handshake, then halts the PSM and puts the D11
- *    core back into reset.
+ *    the "MAC suspended" handshake, clears the receive address match table,
+ *    writes the initial values (initvals42.bin) and checks a few of them,
+ *    then halts the PSM and puts the D11 core back into reset.
  *
  * Nothing here touches the radio's transmit path. Bus mastering stays off,
  * so the microcode cannot reach host memory.
@@ -37,6 +38,7 @@ module_param(ucode, bool, 0444);
 MODULE_PARM_DESC(ucode, "Upload and start the D11 microcode, then stop it (implies active)");
 
 #define BCM4360_FW_UCODE	"bcm4360-open/ucode42.bin"
+#define BCM4360_FW_INITVALS	"bcm4360-open/initvals42.bin"
 #define BCM4360_UCODE_SIZE	43400
 
 #define BCM4360_ENUM_BASE	0x18000000	/* ChipCommon on the backplane */
@@ -93,10 +95,24 @@ MODULE_PARM_DESC(ucode, "Upload and start the D11 microcode, then stop it (impli
 #define D11_SHM_DATA		0x0164
 #define D11_SHM_DATA_HI		0x0166
 #define  SHM_UCODE		0x0000
+#define  SHM_SHARED		0x0001
 #define  SHM_SCRATCH		0x0002
+#define  SHM_RCMTA		0x0004
+#define  SHM_RCMTA_WORDS	128
 #define  SHM_AUTOINC_W		0x0100
 #define  SHM_AUTOINC_R		0x0200
 #define D11_UNKNOWN_3E6		0x03e6
+#define D11_TMPL_ADDR		0x0130
+#define D11_TMPL_DATA		0x0134
+#define D11_REG_END		0x1000		/* initvals must stay inside */
+
+/* initial-values entry (spec: firmware.md) */
+struct bcm4360_initval {
+	__le16 offset;
+	__le16 width;
+	__le32 value;
+} __packed;
+#define INITVAL_END		0xffff
 
 #define BCM4360_PSM_TIMEOUT_US	20000
 
@@ -347,6 +363,98 @@ static u32 bcm4360_shm_ctl(u16 routing, u16 offset)
 	return ((u32)routing << 16) | offset;
 }
 
+static u32 bcm4360_shm_read32(struct bcm4360_dev *dev, struct bcm4360_core *d11,
+			      u16 routing, u16 offset)
+{
+	u32 lo, hi;
+
+	bcm4360_write32(dev, d11->base + D11_SHM_CONTROL,
+			bcm4360_shm_ctl(routing, offset));
+	lo = bcm4360_read16(dev, d11->base + D11_SHM_DATA);
+	hi = bcm4360_read16(dev, d11->base + D11_SHM_DATA_HI);
+	return hi << 16 | lo;
+}
+
+/* Validate the whole image first, then write it (spec: firmware.md). */
+static int bcm4360_write_initvals(struct bcm4360_dev *dev, struct bcm4360_core *d11,
+				  const char *name)
+{
+	const struct bcm4360_initval *iv;
+	const struct firmware *fw;
+	size_t n, i, count = 0;
+	int err;
+
+	err = request_firmware(&fw, name, &dev->pdev->dev);
+	if (err) {
+		dev_err(&dev->pdev->dev, "%s missing\n", name);
+		return err;
+	}
+	err = -EINVAL;
+	if (fw->size % sizeof(*iv))
+		goto bad;
+	iv = (const struct bcm4360_initval *)fw->data;
+	n = fw->size / sizeof(*iv);
+	for (i = 0; i < n; i++) {
+		u16 off = le16_to_cpu(iv[i].offset), width = le16_to_cpu(iv[i].width);
+
+		if (off == INITVAL_END)
+			break;
+		if ((width != 2 && width != 4) || off % width || off >= D11_REG_END)
+			goto bad;
+		count++;
+	}
+	if (i == n)
+		goto bad;	/* no end marker */
+
+	for (i = 0; i < count; i++) {
+		u32 addr = d11->base + le16_to_cpu(iv[i].offset);
+		u32 val = le32_to_cpu(iv[i].value);
+
+		if (le16_to_cpu(iv[i].width) == 2)
+			bcm4360_write16(dev, addr, val);
+		else
+			bcm4360_write32(dev, addr, val);
+	}
+	dev_info(&dev->pdev->dev, "%s: %zu entries written\n", name, count);
+	err = 0;
+	goto out;
+bad:
+	dev_err(&dev->pdev->dev, "%s: malformed (entry %zu)\n", name, i);
+out:
+	release_firmware(fw);
+	return err;
+}
+
+/* After the start handshake (spec: bring-up.md phase 7, "After the start") */
+static int bcm4360_post_start(struct bcm4360_dev *dev, struct bcm4360_core *d11)
+{
+	const u32 base = d11->base;
+	u32 shm5, tmpl0, scratch;
+	int i, err;
+
+	for (i = 0; i < SHM_RCMTA_WORDS; i++) {
+		bcm4360_write32(dev, base + D11_SHM_CONTROL, bcm4360_shm_ctl(SHM_RCMTA, i));
+		bcm4360_write32(dev, base + D11_SHM_DATA, 0);
+	}
+
+	err = bcm4360_write_initvals(dev, d11, BCM4360_FW_INITVALS);
+	if (err)
+		return err;
+
+	/* Spot checks: the first shared-memory word and the first template
+	 * word the initial values set, and whether the PSM is still alive. */
+	shm5 = bcm4360_shm_read32(dev, d11, SHM_SHARED, 5);
+	bcm4360_write32(dev, base + D11_TMPL_ADDR, 0);
+	tmpl0 = bcm4360_read32(dev, base + D11_TMPL_DATA);
+	bcm4360_write32(dev, base + D11_SHM_CONTROL, bcm4360_shm_ctl(SHM_SCRATCH, 9));
+	scratch = bcm4360_read16(dev, base + D11_SHM_DATA);
+	dev_info(&dev->pdev->dev,
+		 "after initvals: shm[5] %08x (expect 002a0000), tmpl[0] %08x, scratch[9] %04x, macctl %08x, irq reason %08x\n",
+		 shm5, tmpl0, scratch, bcm4360_read32(dev, base + D11_MACCTL),
+		 bcm4360_read32(dev, base + D11_IRQ_REASON));
+	return 0;
+}
+
 static int bcm4360_ucode_test(struct bcm4360_dev *dev, struct bcm4360_core *d11)
 {
 	const u32 base = d11->base;
@@ -418,6 +526,7 @@ static int bcm4360_ucode_test(struct bcm4360_dev *dev, struct bcm4360_core *d11)
 		dev_info(&dev->pdev->dev,
 			 "microcode running: suspended after ~%d us, irq reason %08x, scratch[9] %04x\n",
 			 t, reason, scratch);
+		err = bcm4360_post_start(dev, d11);
 	}
 
 	/* halt the PSM and put the core back into reset */
@@ -532,4 +641,5 @@ module_pci_driver(bcm4360_driver);
 
 MODULE_DESCRIPTION("Open driver for Broadcom BCM4360 802.11ac (hardware probe stage)");
 MODULE_FIRMWARE(BCM4360_FW_UCODE);
+MODULE_FIRMWARE(BCM4360_FW_INITVALS);
 MODULE_LICENSE("GPL");
