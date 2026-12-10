@@ -110,7 +110,8 @@ static void bcm4360_radio_pwrup(struct bcm4360_dev *dev)
 	for (i = 0; i < ARRAY_SIZE(radio2069_r4_pwrup); i++)
 		bcm4360_radio_write(dev, radio2069_r4_pwrup[i][0],
 				    radio2069_r4_pwrup[i][1]);
-	/* step 5: board flag bit 1 not set on the MacBookPro11,1 (todo: SPROM) */
+	if (dev->srom.boardflags & BIT(1))	/* step 5 */
+		radio_set(dev, 0x8ea, 0x0100);
 
 	radio_set(dev, 0x96b, 0x0800);
 	radio_set(dev, 0x96b, 0x4000);

@@ -1,2 +1,2 @@
 obj-m := bcm4360.o
-bcm4360-y := main.o bus.o d11.o dma.o radio.o phy.o chanset.o
+bcm4360-y := main.o bus.o d11.o dma.o radio.o phy.o chanset.o srom.o

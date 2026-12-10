@@ -136,8 +136,6 @@ int bcm4360_scan_erom(struct bcm4360_dev *dev)
 void bcm4360_report_chipcommon(struct bcm4360_dev *dev)
 {
 	u32 base = dev->cc->base;
-	u16 sprom[BCM4360_SPROM_WORDS];
-	int i;
 
 	dev_info(&dev->pdev->dev,
 		 "chipcommon: cap %08x pmu-cap %08x clkctlst %08x\n",
@@ -145,11 +143,4 @@ void bcm4360_report_chipcommon(struct bcm4360_dev *dev)
 		 bcm4360_read32(dev, base + BCMA_CC_PMU_CAP),
 		 bcm4360_read32(dev, base + BCMA_CLKCTLST));
 
-	for (i = 0; i < BCM4360_SPROM_WORDS; i++)
-		sprom[i] = bcm4360_read16(dev, base + BCM4360_SPROM_OFF + 2 * i);
-	/* Board/subsystem words only; the SPROM also holds the MAC address. */
-	dev_info(&dev->pdev->dev,
-		 "sprom: %04x %04x %04x %04x ... last %04x\n",
-		 sprom[0], sprom[1], sprom[2], sprom[3],
-		 sprom[BCM4360_SPROM_WORDS - 1]);
 }

@@ -7,6 +7,7 @@ Work in progress. Each file documents one hardware area.
 | [hardware.md](hardware.md) | Chip, core and PHY/radio revisions observed on hardware | measured |
 | [bring-up.md](bring-up.md) | From PCI probe to PHY init: phases 1–9 | draft, verified on hardware |
 | [firmware.md](firmware.md) | Microcode and initial values; firmware policy | draft |
+| [srom.md](srom.md) | SPROM revision 11: access, CRC, field layout | draft |
 | [chanspec.md](chanspec.md) | Channel specification word | draft |
 | [radio-2069-tuning.md](radio-2069-tuning.md) | Tuning the 2069 radio to a channel | draft, partial |
 | [chanset.md](chanset.md) | Channel-set sequence (AC-PHY) | draft, partial, checked against trace |

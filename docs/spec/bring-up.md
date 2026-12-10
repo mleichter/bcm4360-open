@@ -35,10 +35,10 @@ Reads of ChipCommon `0x02c` (chip status), `0x004` (capabilities,
 
 ## Phase 3: SPROM (observed)
 
-128 16-bit reads from BAR0 `0x3800–0x38fe` (256 bytes). The content is
+16-bit reads from the SPROM shadow at BAR0 `0x3800`. The content is
 board-specific: board and subsystem IDs, the MAC address and calibration data.
-A driver must read and parse it at runtime. The layout (SPROM revision) is
-todo.
+A driver must read and parse it at runtime: revision 11, 234 words, layout
+and CRC in [srom.md](srom.md).
 
 ## Phase 4: PMU, PLL and clocks (observed, meaning todo)
 
@@ -292,7 +292,7 @@ below means cores 0–2. `|=` and `&=` are read-modify-write.
    | 23 | `0x8ec` | `0x06ff` |
    | 24 | `0x972` | `0x0600` |
 
-5. If board flag bit 1 is set (SPROM, todo): `radio[0x8ea]` |= `0x0100`.
+5. If *boardflags* bit 1 is set ([srom.md](srom.md)): `radio[0x8ea]` |= `0x0100`.
    Not set on the MacBookPro11,1.
 6. `radio[0x96b]` |= `0x0800`, `|= 0x4000`; `radio[0x96c]` |= `0x0800`;
    `radio[0x96b]` |= `0x8000`, `|= 0x1000`, `|= 0x0004`

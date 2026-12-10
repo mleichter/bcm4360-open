@@ -287,7 +287,7 @@ Observed on channel 1 (first entry each): table 7 `0x142` `0x00db`/`0x0101`
 
 Selected by two board settings: *femctrl* (SPROM/NVRAM variable) and the
 low three bits of *boardflags3*, here called *sub*. The MacBookPro11,1 uses
-**femctrl 2, sub 1** (deduced from the trace; SPROM parsing is todo). Only
+**femctrl 2, sub 1** (deduced from the trace; fields in [srom.md](srom.md)). Only
 that combination is specified:
 
 1. Write table `0x0a`, 8-bit entries, 32 entries at offset `0x00`: all 0
@@ -612,11 +612,11 @@ poll on all cores.
 Board values per core *c* (SROM; 2.4 GHz):
 
 - *elna*[c] = 2 × rxgains2gelnagaina*c* + 6, only if the board has an
-  external 2.4 GHz LNA (*boardflags2* bit 12), else 0;
+  external 2.4 GHz LNA (*boardflags* bit 12, [srom.md](srom.md)), else 0;
 - *triso*[c] = 2 × rxgains2gtrisoa*c* + 8.
 
 MacBookPro11,1 (deduced from the trace): *elna* = 14, 12, 14 and
-*triso* = 22, 20, 22 for cores 0, 1, 2; *boardflags2* bit 12 set.
+*triso* = 22, 20, 22 for cores 0, 1, 2; external 2.4 GHz LNA present.
 5 GHz uses rxgains5g{,m,h}elnagaina / trisoa by sub-band (todo).
 
 Per-core gain tables: core 0 uses tables `0x44` (gain) and `0x45` (index),
@@ -706,7 +706,7 @@ Returns the indices *n*[0…5] and the achieved gain *a* − *o* (signed 8 bit).
 - *P* = *n*[5] << 13 | *n*[4] << 10 | *n*[3] << 6 | *n*[2] << 3 | *n*[1].
 
 Procedure, with `PHY[0x19e]` bit 1 set (restored afterwards). Flags:
-*x* = board has an external LNA for the band (2.4 GHz: *boardflags2*
+*x* = board has an external LNA for the band (2.4 GHz: *boardflags*
 bit 12; 5 GHz: bit 28); *h* = high-RSSI desense flag of step 5.8 (0 here);
 *e1* = *x* and *h*; *e2* = *x*; *t3* = 15; *t4* = 15 if *x*, else 25.
 
@@ -814,9 +814,10 @@ table 7 `0xff00`, `0x07cf`, `0x00a7`; table `0x0c` `0x003f`.
 
 ## Open points
 
-- SPROM fields *femctrl*, *boardflags2*, *boardflags3* and the ACI board
-  flag; the values above are those of the MacBookPro11,1.
-- Step 5.7 (TX power, RX gain
-  error and the rest).
+- Board values come from the SPROM ([srom.md](srom.md)); only the
+  MacBookPro11,1 variant (femctrl 2, sub 1, external PAs and LNAs) is
+  specified. The "ACI board flag" is wl's interference mode, a software
+  setting (on).
+- 5 GHz: per-range RX gain fields, rpcal5gb*, TX gain table T1 untested.
 - MAC bandwidth programming on a bandwidth change.
 - Reset CCA variant for phyrev 2, 5, 6.

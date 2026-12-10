@@ -169,7 +169,7 @@ static void hwaci_setup(struct bcm4360_dev *dev, u8 phyrev)
 		bcm4360_phy_mod(dev, phy_core(0x728, c), 0x3800, 0);
 		phy_set(dev, phy_core(0x721, c), 0x4000);
 	}
-	/* board flag for ACI mitigation: set on this board (todo: read it) */
+	/* interference mode (wl software setting, not SPROM): on */
 	for (c = 0; c < BCM4360_RF_CORES; c++) {
 		bcm4360_radio_mod(dev, RADIO_CORE(0x045, c), 0x0080, 0x0080);
 		bcm4360_radio_mod(dev, RADIO_CORE(0x049, c), 0xe000, 0);
@@ -262,7 +262,7 @@ static void fem_map(struct bcm4360_dev *dev, u16 off)
 		bcm4360_phy_write(dev, 0x00f, map[i]);
 }
 
-/* front-end control, femctrl 2 / sub 1 (MacBookPro11,1) */
+/* front-end control, femctrl 2 / sub 1 (checked in bcm4360_chanset) */
 static void fem_setup(struct bcm4360_dev *dev, const struct acpt_rec **c, u8 phyrev)
 {
 	fem_map(dev, 0x00);
@@ -277,8 +277,9 @@ static void fem_setup(struct bcm4360_dev *dev, const struct acpt_rec **c, u8 phy
 	cc_mod(dev, CC_GPIOOUT, 0xa0, 0);
 	cc_mod(dev, CC_GPIOOUTEN, 0xa0, 0xa0);
 	cc_mod(dev, CC_GPIOCTL, 0xa0, 0);
-	/* boardflags2 bit 0 (set on this board) */
-	cc_mod(dev, CC_CHIPCTL, phyrev ? BIT(24) : BIT(2), phyrev ? BIT(24) : BIT(2));
+	if (dev->srom.boardflags2 & BIT(0))
+		cc_mod(dev, CC_CHIPCTL, phyrev ? BIT(24) : BIT(2),
+		       phyrev ? BIT(24) : BIT(2));
 }
 
 static u32 afe_read32(struct bcm4360_dev *dev, u16 lo, u16 hi)
@@ -611,10 +612,8 @@ static void bw_settings(struct bcm4360_dev *dev, const struct acpt_rec **c,
 #define FARROW_ENT	12
 #define FARROW_N	123
 #define PDG_BIAS_SIZE	600
-#define PDGAIN_2G_MBP	9	/* SROM pdgain2g on the MacBookPro11,1 (todo: read) */
-#define RXLPF_FLAG_MBP	1	/* board setting for step 5.6.9 (todo: read) */
+#define CCKDIGFILT_DEFAULT	1	/* NVRAM cckdigfilttype, absent here (srom.md) */
 
-#define RPCAL_2G_MBP	0x137c	/* SROM rpcal2g, MacBookPro11,1 (todo: read) */
 #define TBL_RECIP	0x11
 
 struct chan_fw {
@@ -645,7 +644,7 @@ static u32 recip_coef(u8 k)
 
 static void recip_coeffs(struct bcm4360_dev *dev, const struct acpt_rec *c23)
 {
-	u16 v = RPCAL_2G_MBP;	/* todo: 5 GHz ranges use rpcal5gb0..3 */
+	u16 v = dev->srom.rpcal2g;	/* todo: 5 GHz ranges use rpcal5gb0..3 */
 	u64 e = recip_coef(v & 0xff) | (u64)recip_coef(v >> 8) << 24;
 	u16 g;
 	int i;
@@ -760,7 +759,7 @@ static void chan_phy_setup(struct bcm4360_dev *dev, const struct chan_fw *f,
 
 	/* TSSI detector bias (2.4 GHz, range 0) */
 	if (!cs_is_5g(dev->chanspec)) {
-		bias = f->bias->data + 30 * PDGAIN_2G_MBP;
+		bias = f->bias->data + 30 * dev->srom.pdgain2g;
 		g = bcm4360_phy_read(dev, 0x19e);
 		phy_set(dev, 0x19e, 0x0002);
 		for (c = 0; c < BCM4360_RF_CORES; c++)
@@ -798,9 +797,9 @@ static void chan_phy_setup(struct bcm4360_dev *dev, const struct chan_fw *f,
 		s = false;
 	} else {
 		v = bcm4360_phy_read(dev, 0x3a9);
-		bcm4360_phy_mod(dev, 0x3a9, 0x007f, (v & 0x3f) | (RXLPF_FLAG_MBP & 2) << 5);
-		bcm4360_phy_mod(dev, 0x3a9, 0x0800, ((RXLPF_FLAG_MBP & 4) >> 2) << 11);
-		s = RXLPF_FLAG_MBP & 1;
+		bcm4360_phy_mod(dev, 0x3a9, 0x007f, (v & 0x3f) | (CCKDIGFILT_DEFAULT & 2) << 5);
+		bcm4360_phy_mod(dev, 0x3a9, 0x0800, ((CCKDIGFILT_DEFAULT & 4) >> 2) << 11);
+		s = CCKDIGFILT_DEFAULT & 1;
 	}
 	w = s ? ec_s1 : ec_s0;
 	for (i = 0; i < 10; i++)
@@ -811,9 +810,21 @@ static void chan_phy_setup(struct bcm4360_dev *dev, const struct chan_fw *f,
 
 /* --- chanset.md "RX gain stages", 2.4 GHz values of the MacBookPro11,1 --- */
 
-static const u8 elna_mbp[BCM4360_RF_CORES] = { 14, 12, 14 };	/* todo: SROM */
-static const u8 triso_mbp[BCM4360_RF_CORES] = { 22, 20, 22 };
-#define EXT_LNA_2G_MBP	true	/* boardflags2 bit 12 */
+/* srom.md "Per-path fields"; 2.4 GHz only so far (todo: 5 GHz ranges) */
+static bool ext_lna_2g(struct bcm4360_dev *dev)
+{
+	return dev->srom.boardflags & BIT(12);
+}
+
+static u8 elna_db(struct bcm4360_dev *dev, int c)
+{
+	return ext_lna_2g(dev) ? 2 * dev->srom.rx2g[c].elna + 6 : 0;
+}
+
+static u8 triso_db(struct bcm4360_dev *dev, int c)
+{
+	return 2 * dev->srom.rx2g[c].triso + 8;
+}
 
 static void table_write8(struct bcm4360_dev *dev, u16 id, u16 off,
 			 const u8 *v, int n)
@@ -857,7 +868,7 @@ static void rx_gain_stages(struct bcm4360_dev *dev, bool changed)
 	table_write8(dev, 0x0b, 0x08, t0b_8, 6);
 
 	/* LNA2 */
-	n = (!g5 && EXT_LNA_2G_MBP) ? (elna_mbp[0] >= 10 ? 4 : 5) : 6;
+	n = (!g5 && ext_lna_2g(dev)) ? (elna_db(dev, 0) >= 10 ? 4 : 5) : 6;
 	for (i = 0; i < 7; i++) {
 		gain[i] = i == 0 ? g2[0] : i <= n ? g2[i - 1] : g2[n - 1];
 		idx[i] = i == 0 ? 1 : i <= n ? i : n;
@@ -869,12 +880,12 @@ static void rx_gain_stages(struct bcm4360_dev *dev, bool changed)
 	table_write8(dev, 0x0b, 0x10, t0b_10, 7);
 
 	for (c = 0; c < BCM4360_RF_CORES; c++) {
-		u8 e[2] = { elna_mbp[c], elna_mbp[c] };
+		u8 e[2] = { elna_db(dev, c), elna_db(dev, c) };
 
 		/* eLNA bypass supported on this board */
 		bcm4360_phy_write(dev, phy_core(0x73e, c),
 				  bcm4360_phy_read(dev, phy_core(0x73e, c)) & 0xfb3f);
-		bcm4360_phy_mod(dev, phy_core(0x6f9, c), 0x7f00, (triso_mbp[c] + 2) << 8);
+		bcm4360_phy_mod(dev, phy_core(0x6f9, c), 0x7f00, (triso_db(dev, c) + 2) << 8);
 		bcm4360_phy_mod(dev, phy_core(0x6f9, c), 0x007f, 2);
 		table_write8(dev, 0x44 + 0x20 * c, 0x00, e, 2);
 		if (changed) {
@@ -893,7 +904,6 @@ static void rx_gain_stages(struct bcm4360_dev *dev, bool changed)
 
 /* --- chanset.md "Clip detectors" (step 5.9) --- */
 
-#define BYP_2G_MBP	1	/* SROM rxgains2gtrelnabypa0..2 (deduced; todo: read) */
 #define GS_N		6
 
 static const u8 gs_cnt[GS_N] = { 2, 6, 7, 10, 8, 8 };
@@ -957,7 +967,7 @@ static s8 gain_words(struct bcm4360_dev *dev, const struct gain_stages *st,
 {
 	bool g5 = cs_is_5g(dev->chanspec);
 	u8 n[GS_N];
-	s8 a = gain_split(st, g5, triso_mbp[c], t, e, n);
+	s8 a = gain_split(st, g5, triso_db(dev, c), t, e, n);
 
 	bcm4360_phy_write(dev, phy_core(reg, c), n[3] << 7 | n[2] << 4 | n[1] << 1);
 	bcm4360_phy_write(dev, phy_core(reg + 1, c),
@@ -997,7 +1007,7 @@ static void clip_lo(struct bcm4360_dev *dev, const struct gain_stages *st,
 	v = lo + st->g[0][a & 1] + st->g[1][n1] + st->g[2][n2] +
 	    st->g[3][n3] + st->g[4][n4];
 	if (h)
-		v -= triso_mbp[c];
+		v -= triso_db(dev, c);
 	v *= 10;
 	if (v < t[0]) {
 		j = 0;
@@ -1037,7 +1047,7 @@ static void clip_hi(struct bcm4360_dev *dev, const struct gain_stages *st,
 	}
 	w = hi + st->g[0][0] - (st->g[1][5] - st->g[1][(a >> 1) & 7]);
 	if (h)
-		w -= triso_mbp[c];
+		w -= triso_db(dev, c);
 	w *= 10;
 	if (w <= r0[0]) {
 		rng = 0;
@@ -1066,14 +1076,14 @@ static int clip_floor(struct bcm4360_dev *dev, int c, s8 p, bool e, s8 g0)
 	int f = base[b];
 
 	if (e)
-		f += triso_mbp[c] - g0 * BYP_2G_MBP;
+		f += triso_db(dev, c) - g0 * dev->srom.rx2g[c].byp;
 	return max(f, -(k[b] + p));
 }
 
 static void clip_detectors(struct bcm4360_dev *dev)
 {
 	bool g5 = cs_is_5g(dev->chanspec);
-	bool x = g5 ? false : EXT_LNA_2G_MBP;	/* todo: 5 GHz ext LNA flag */
+	bool x = g5 ? false : ext_lna_2g(dev);	/* todo: 5 GHz ext LNA flag */
 	bool h = false, e1 = x && h, e2 = x;
 	bool b20 = (dev->chanspec & CS_BW_MASK) == CS_BW_20;
 	u8 t3 = 15, t4 = x ? 15 : 25;
@@ -1097,8 +1107,8 @@ static void clip_detectors(struct bcm4360_dev *dev)
 		g0 = st.g[0][bcm4360_phy_read(dev, phy_core(0x6dc, c)) & 1];
 		f1 = clip_floor(dev, c, a2, e2, g0);
 		f2 = clip_floor(dev, c, a3, true, g0);
-		m1 = min((e1 ? triso_mbp[c] : 0) - 16 - g0, 23 - a1);
-		m2 = min((e2 ? triso_mbp[c] : 0) - 16 - g0, 23 - a2);
+		m1 = min((e1 ? triso_db(dev, c) : 0) - 16 - g0, 23 - a1);
+		m2 = min((e2 ? triso_db(dev, c) : 0) - 16 - g0, 23 - a2);
 		if (b20) {
 			lo = (m1 + f1) >> 1;
 			hi = (m2 + f2) >> 1;
@@ -1208,7 +1218,19 @@ static void tx_gain_by_index(struct bcm4360_dev *dev)
 
 /* --- chanset.md steps 5.13-5.15 --- */
 
-#define TSSI_VIS_MBP	0x18	/* step 5.14, board type dependent (todo: SROM) */
+/* chanset.md step 5.14, phyrev < 2 */
+static u8 tssi_visible(struct bcm4360_dev *dev)
+{
+	u16 bt = dev->srom.boardtype;
+
+	if (dev->srom.femctrl == 3 && (dev->srom.boardflags3 & 7) == 2)
+		return 0x26;
+	if (bt == 0x137 || bt == 0x117)
+		return 0x14;
+	if ((bt == 0x134 || bt == 0x112) && (dev->chanspec & 0xff) > 148)
+		return 0x16;
+	return 0x18;
+}
 
 static void tx_power_ctrl(struct bcm4360_dev *dev)
 {
@@ -1221,7 +1243,7 @@ static void tx_power_ctrl(struct bcm4360_dev *dev)
 		for (c = 0; c < BCM4360_RF_CORES; c++)
 			saved[c] = (bcm4360_phy_read(dev, phy_core(0x640, c)) >> 8) & 0x7f;
 	bcm4360_phy_mod(dev, 0x070, 0xe000, 0);
-	bcm4360_phy_write(dev, PHY_BCAST | 0x641, 0x7f00 + TSSI_VIS_MBP);
+	bcm4360_phy_write(dev, PHY_BCAST | 0x641, 0x7f00 + tssi_visible(dev));
 	/* wl runs with hardware TX power control on */
 	bcm4360_phy_mod(dev, 0x070, 0xe000, 0xe000);
 	for (c = 0; c < BCM4360_RF_CORES; c++)
@@ -1281,6 +1303,15 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 	bool band_chg, bw_chg;
 	u16 g;
 	int err;
+
+	/* board variants this driver implements (srom.md) */
+	if (!dev->srom.valid || dev->srom.femctrl != 2 ||
+	    (dev->srom.boardflags3 & 7) != 1 ||
+	    (dev->srom.boardflags3 & 0x70) || dev->srom.epagain2g == 2) {
+		dev_err(&dev->pdev->dev, "board variant not supported yet (femctrl %u, boardflags3 %08x, epagain2g %u)\n",
+			dev->srom.femctrl, dev->srom.boardflags3, dev->srom.epagain2g);
+		return -EOPNOTSUPP;
+	}
 
 	/* 1. tuning record */
 	err = request_firmware(&fw, BCM4360_FW_TUNING, &dev->pdev->dev);

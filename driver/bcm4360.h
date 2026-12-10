@@ -32,6 +32,7 @@
 #define BCM4360_MAX_CORES	16
 #define BCM4360_SPROM_OFF	0x0800		/* ChipCommon SPROM shadow */
 #define BCM4360_SPROM_WORDS	128
+#define BCM4360_SROM_WORDS	234		/* revision 11 (srom.md) */
 #define CC_UNKNOWN_140		0x0140		/* phase 9a, meaning todo */
 #define CC_UNKNOWN_144		0x0144
 
@@ -168,6 +169,22 @@ enum bcm4360_state {
 	BCM4360_RADIO_ON,	/* phase 9: radio powered */
 };
 
+struct bcm4360_srom_rxgain {
+	u8 elna, triso, byp;	/* raw SPROM fields (srom.md per-path) */
+};
+
+struct bcm4360_srom {
+	bool valid;
+	u8 rev;
+	u16 boardtype, subvendor, boardrev;
+	u32 boardflags, boardflags2, boardflags3;
+	u8 txchain, rxchain;
+	u8 epagain2g, pdgain2g, femctrl, epagain5g, pdgain5g;
+	u16 rpcal2g, rpcal5g[4];
+	u16 rxgainerr2g;
+	struct bcm4360_srom_rxgain rx2g[BCM4360_RF_CORES], rx5g[BCM4360_RF_CORES];
+};
+
 struct bcm4360_dev {
 	struct pci_dev *pdev;
 	void __iomem *regs;
@@ -188,7 +205,11 @@ struct bcm4360_dev {
 	u16 chanspec;		/* current channel (chanspec.md) */
 	unsigned int crs_hold;	/* carrier-search hold count (chanset.md) */
 	u8 tx_idx[BCM4360_RF_CORES];	/* TX gain index per core (chanset.md 5.12) */
+	struct bcm4360_srom srom;
 };
+
+/* srom.c */
+int bcm4360_srom_read(struct bcm4360_dev *dev);
 
 /* bus.c: backplane access through the BAR0 window, enumeration ROM */
 void bcm4360_restore_window(struct bcm4360_dev *dev);

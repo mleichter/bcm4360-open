@@ -71,6 +71,9 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 
 	/* phases 2/3 */
 	bcm4360_report_chipcommon(dev);
+	err = bcm4360_srom_read(dev);
+	if (err && stage >= 9)
+		return err;	/* radio and PHY setup need the board values */
 
 	/* phases 5/6 */
 	if (stage < 6) {
