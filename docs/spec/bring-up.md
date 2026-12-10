@@ -145,18 +145,96 @@ fill the template RAM. A driver adds nothing of its own here.
 
 The band-specific initial values are written later, after phase 8.
 
-## Phase 8: MAC configuration and DMA (observed)
+## Phase 8: buffer memory, MAC settings and DMA (observed)
 
-- MAC control = `0x44020402`; interrupt masks and timers.
-- Wrapper I/O control of the D11 core changes from `0x2145` to `0x2155`.
-- Shared-memory writes of MAC parameters (routing `0x1` and `0x2`).
-- DMA engines (64-bit descriptors), one block of `0x40` bytes per FIFO from
-  D11 offset `0x200`: TX FIFO *n* at `0x200 + 0x40·n` (n = 0…3) with control
-  at +0, ring address low at +8, ring address high at +0xc; RX at +0x20 of
-  the first block. Sequence per engine: control = `0x03780040`, address low =
-  ring bus address, address high = `0x80000000`, control |= `0x801`
-  (enable). Bit 31 of the high address word: inferred PCIe address
-  translation flag.
+Runs after the initial values. Register names in this phase are ours unless
+noted; shared-memory addresses are given as **byte offsets**, as the
+microcode sees them. The control word for shared memory uses the 32-bit word
+index (`byte offset >> 2`); bit 1 of the byte offset selects the low
+(`0x164`) or high (`0x166`) half.
+
+### 8a. TX buffer memory (D11 revision ≥ 40)
+
+1. Read `0x15c` (hardware capabilities; `0xb0518c05` here). Buffer size in
+   units = `(value >> 1) & 0xffc` (`0x600` here).
+2. `0x542` = buffer size; `0x540` = `0x0005`; poll `0x540` until bit 0 clears
+   (10 µs steps, at most about 200 µs).
+3. Configure seven FIFOs, FIFO 7 first, then FIFOs 0–5. Per FIFO *f*, in this
+   order:
+
+   | Register | FIFO 7 | FIFOs 0–5 |
+   |---|---|---|
+   | `0x54a` | `0x002a` | buffer size − `0x2a` (`0x05d6`) |
+   | `0x54c` | `0x002a` | `0x0020` |
+   | `0x520` | `0x002a` | `0x000b` |
+   | `0x54e` | `0x262a` | `0x1216` |
+   | `0x550` | `0x740c` | `0x740c` |
+   | `0x548` | `0x0010 \| f` (commit) | `0x0010 \| f` |
+
+   The `0x2a`, `0x0b` and `0x0020` values are specific to D11 revision 42;
+   `0x54e` = `((2·x − 4) << 8) \| 2·x` with *x* = the `0x520` value.
+4. Then 42 entries *i* = 0…41: `0x534` = *i*, `0x536` = min(*i* + 2, 41),
+   `0x532` = min(*i* + 2, 41) + 1 − *i*, `0x530` = `0x8007 \| (i << 4)`; wait
+   until bit 15 of `0x530` clears. (The proprietary driver waits for the whole
+   register to read `0`, which never happens because the low bits stay set; it
+   therefore always waits its full 200 µs timeout. Polling bit 15 is enough.)
+
+### 8b. MAC settings
+
+1. Shared memory byte `0x80` = `0x0008`, byte `0x5c` = `0x000a`.
+2. `0x100` = `0x01000000` (receive interrupt after every frame; inferred).
+3. MAC control: set `0x40000000` and `0x00020000`, clear `0x00040000` →
+   `0x44020402`.
+4. `0x188` = `0x80000000`, `0x18c` = `0x02000000`.
+5. Interrupt reason: write `0x00004000` (clears that bit).
+6. `0x024` = `0x00010000`.
+7. D11 wrapper I/O control |= `0x0010` (MAC-PHY clock enable): `0x2145` →
+   `0x2155`.
+8. `0x6a8` = fast power-up delay in µs (`0x05dc` = 1500 here; derived from
+   the PMU, todo).
+9. Shared memory: byte `0x16` = D11 revision (`0x002a`); bytes `0xc0`/`0xc2` =
+   low/high half of the `0x15c` value.
+10. Scratch words 6 and 7 = `7` and `6` (inferred: short and long retry limit).
+11. Shared memory byte `0x44` = `0x0003`, byte `0x46` = `0x0002`.
+12. `0x688` &= `0x0fff`; `0x69c` = `0x0001`.
+
+### 8c. DMA engines
+
+64-bit descriptor engines, one register block per engine:
+
+| Engine | Control | Ring address low / high | RX pointer |
+|---|---|---|---|
+| TX FIFO 0 | `0x200` | `0x208` / `0x20c` | |
+| TX FIFO 1 | `0x240` | `0x248` / `0x24c` | |
+| TX FIFO 2 | `0x280` | `0x288` / `0x28c` | |
+| TX FIFO 3 | `0x2c0` | `0x2c8` / `0x2cc` | |
+| RX FIFO 0 | `0x220` | `0x228` / `0x22c` | `0x224` |
+
+- TX, per engine: control = `0x03780040`; ring address low = bus address of
+  the descriptor ring; ring address high = `0x80000000`; control =
+  `0x03780841` (enable).
+- RX: ring address low/high as above; control = `0x036c0851` (enable);
+  RX pointer = ring address low + `0x1000` (end of the posted descriptors:
+  256 descriptors of 16 bytes).
+- Rings are aligned to at least 8 KiB (observed addresses).
+- Bit 31 of the high address word: inferred PCIe address-space flag. Bit
+  meanings of the control words: todo (raw values are sufficient to start).
+
+### 8d. Clock and remaining shared memory (partly todo)
+
+1. Read shared memory byte `0x92` (`0x0acc`: base of a Bluetooth-coexistence
+   parameter block; on this board no parameters are written) and write
+   bytes `0x78c`/`0x78e`/`0x790` = the device's own MAC address as three
+   16-bit words, first octet in the low byte of the first word (for
+   `00:11:22:33:44:55`: `0x1100`, `0x3322`, `0x5544`). Read byte `0x8e`.
+2. Read PMU PLL control registers 2 and 3 (through `0x660`/`0x664`) and
+   program `0x62e` = `0x614b`, `0x630` = `0x0006` (MAC clock fraction;
+   formula todo, values observed here).
+3. Shared memory bytes `0x5e` = `0x0110`, `0x60`/`0x62` = `0x0000`/`0x1140`,
+   `0x78` = `0x0000`, `0xd4` = `0x0081` (meaning todo).
+
+Then the band-specific initial values are written (firmware.md), followed by
+phase 9.
 
 ## Phase 9: radio power-up (observed, details todo)
 
@@ -175,5 +253,3 @@ Then the AC-PHY initialisation runs ([phy-init.md](phy-init.md)).
 - PMU and PLL values and their meaning.
 - SPROM layout.
 - MAC control and interrupt bits.
-- What the repeated reads of D11 `0x530` after the initial values do
-  (44 groups of 22 reads with an index advancing by `0x10`).
