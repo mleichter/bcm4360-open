@@ -11,6 +11,7 @@
  *   8  TX buffer memory, MAC settings, DMA engines (empty rings),
  *      band-specific initial values
  *   9  radio power-up, regulator start, RC calibration
+ *  10  PHY initialisation up to the first channel set (phy-init.md 1-4)
  *
  * Nothing is transmitted and no receive buffer is posted at any stage.
  */
@@ -20,7 +21,7 @@
 
 static int stage;
 module_param(stage, int, 0444);
-MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8 or 9");
+MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9 or 10");
 
 static void bcm4360_teardown(struct bcm4360_dev *dev)
 {
@@ -102,10 +103,15 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 
 	/* phase 9 */
 	err = bcm4360_radio_up(dev);
-	if (!err)
-		dev_info(&pdev->dev, "radio up; macctl %08x irq reason %08x\n",
-			 d11_read32(dev, D11_MACCTL), d11_read32(dev, D11_IRQ_REASON));
-	return err;
+	if (err)
+		return err;
+	dev_info(&pdev->dev, "radio up; macctl %08x irq reason %08x\n",
+		 d11_read32(dev, D11_MACCTL), d11_read32(dev, D11_IRQ_REASON));
+	if (stage < 10)
+		return 0;
+
+	/* PHY initialisation */
+	return bcm4360_phy_init_early(dev);
 }
 
 static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
@@ -113,8 +119,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	struct bcm4360_dev *dev;
 	int err;
 
-	if (stage < 0 || stage > 9) {
-		dev_err(&pdev->dev, "stage must be 0-9\n");
+	if (stage < 0 || stage > 10) {
+		dev_err(&pdev->dev, "stage must be 0-10\n");
 		return -EINVAL;
 	}
 
@@ -168,4 +174,5 @@ MODULE_DESCRIPTION("Open driver for Broadcom BCM4360 802.11ac (bring-up stage)")
 MODULE_FIRMWARE(BCM4360_FW_UCODE);
 MODULE_FIRMWARE(BCM4360_FW_INITVALS);
 MODULE_FIRMWARE(BCM4360_FW_BSINITVALS);
+MODULE_FIRMWARE(BCM4360_FW_PHYTABLES);
 MODULE_LICENSE("GPL");

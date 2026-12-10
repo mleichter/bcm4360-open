@@ -16,6 +16,7 @@
 #define BCM4360_FW_UCODE	"bcm4360-open/ucode42.bin"
 #define BCM4360_FW_INITVALS	"bcm4360-open/initvals42.bin"
 #define BCM4360_FW_BSINITVALS	"bcm4360-open/bsinitvals42.bin"
+#define BCM4360_FW_PHYTABLES	"bcm4360-open/acphy-tables-rev0.bin"
 #define BCM4360_UCODE_SIZE	43400
 
 /* --- backplane and enumeration ROM (spec: bring-up.md phases 1-3) --- */
@@ -234,5 +235,8 @@ void bcm4360_radio_write(struct bcm4360_dev *dev, u16 reg, u16 val);
 void bcm4360_radio_mod(struct bcm4360_dev *dev, u16 reg, u16 mask, u16 val);
 int bcm4360_radio_up(struct bcm4360_dev *dev);
 void bcm4360_radio_down(struct bcm4360_dev *dev);
+
+/* phy.c: PHY initialisation */
+int bcm4360_phy_init_early(struct bcm4360_dev *dev);
 
 #endif /* BCM4360_H */
