@@ -71,6 +71,7 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 	s->rpcal5g[2] = w[0x0bf];
 	s->rpcal5g[3] = w[0x0c6];
 	s->rxgainerr2g = w[0x0e3];
+	s->subband5gver = w[0x06b];
 	for (p = 0; p < BCM4360_RF_CORES; p++) {
 		int b = SROM_PATH0 + SROM_PATH_LEN * p;
 
@@ -80,6 +81,12 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 		s->rx5g[p].elna = fld(w, b + 5, 0x0700);
 		s->rx5g[p].triso = fld(w, b + 5, 0x7800);
 		s->rx5g[p].byp = fld(w, b + 5, 0x8000);
+		s->rx5gm[p].elna = fld(w, b + 4, 0x0007);
+		s->rx5gm[p].triso = fld(w, b + 4, 0x0078);
+		s->rx5gm[p].byp = fld(w, b + 4, 0x0080);
+		s->rx5gh[p].elna = fld(w, b + 4, 0x0700);
+		s->rx5gh[p].triso = fld(w, b + 4, 0x7800);
+		s->rx5gh[p].byp = fld(w, b + 4, 0x8000);
 	}
 	kfree(w);
 
@@ -96,5 +103,18 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 		 s->rx2g[0].byp, s->rx2g[1].byp, s->rx2g[2].byp,
 		 !!(s->boardflags & BIT(12)), !!(s->boardflags2 & BIT(12)),
 		 !!(s->boardflags & BIT(1)), s->rxgainerr2g);
+	dev_info(&dev->pdev->dev,
+		 "sprom 5g: subband5gver %04x pdgain5g %u (16) epagain5g %u rpcal5gb %04x/%04x/%04x/%04x (1244/-/-/-) extlna5g %u (1) rx5g %u.%u.%u %u.%u.%u %u.%u.%u rx5gm %u.%u.%u %u.%u.%u %u.%u.%u rx5gh %u.%u.%u %u.%u.%u %u.%u.%u (elna.triso.byp per core)\n",
+		 s->subband5gver, s->pdgain5g, s->epagain5g, s->rpcal5g[0], s->rpcal5g[1],
+		 s->rpcal5g[2], s->rpcal5g[3], !!(s->boardflags & BIT(28)),
+		 s->rx5g[0].elna, s->rx5g[0].triso, s->rx5g[0].byp,
+		 s->rx5g[1].elna, s->rx5g[1].triso, s->rx5g[1].byp,
+		 s->rx5g[2].elna, s->rx5g[2].triso, s->rx5g[2].byp,
+		 s->rx5gm[0].elna, s->rx5gm[0].triso, s->rx5gm[0].byp,
+		 s->rx5gm[1].elna, s->rx5gm[1].triso, s->rx5gm[1].byp,
+		 s->rx5gm[2].elna, s->rx5gm[2].triso, s->rx5gm[2].byp,
+		 s->rx5gh[0].elna, s->rx5gh[0].triso, s->rx5gh[0].byp,
+		 s->rx5gh[1].elna, s->rx5gh[1].triso, s->rx5gh[1].byp,
+		 s->rx5gh[2].elna, s->rx5gh[2].triso, s->rx5gh[2].byp);
 	return 0;
 }

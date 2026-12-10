@@ -330,8 +330,8 @@ For radio 2069, phyrev 0/1, chip `0x4360`. *txmask* is the TX core mask
    T0 (2.4 GHz) and T1 (5 GHz) of `acphy-txgain-2069r4.bin`
    ([phy-tables.md](phy-tables.md)). Internal PAs and other revisions use
    other tables (todo).
-4. Table 7 entry `0x18e` is written only for two board types (not the
-   MacBookPro11,1; todo).
+4. If *pdgain5g* is 9 or 16: table 7 entry `0x18e` = `0x0049` on 5 GHz,
+   `0x0000` on 2.4 GHz (16-bit write).
 5. For each core: set bit 2 of `PHY[0x727]`, clear bit 4 of `PHY[0x73c]`
    (+ core offset).
 6. **TSSI detector path**:
@@ -350,9 +350,12 @@ For radio 2069, phyrev 0/1, chip `0x4360`. *txmask* is the TX core mask
          of `radio[0x170]`.
 7. Hardware ACI detector setup (see above) with *enable* = board flag for
    ACI detection (0 here) and *board* = 0, so only its step 1 runs.
-8. For each core: `PHY[0x729]` bit 12 = board flag for ACI "w2nb" (0 here);
-   set bit 12 of `PHY[0x721]` (+ core offset). (With the flag set, also
-   `radio[0x033]` bits 12–15 per core; todo.)
+8. For each core: `PHY[0x729]` bit 12 = *w2nb*; set bit 12 of
+   `PHY[0x721]` (+ core offset); if *w2nb*: radio `0x033` (core *c*) bits
+   12–15 = 4. *w2nb* is bit 2 of wl's interference-mitigation mode for the
+   band, a software setting: observed clear on 2.4 GHz and set on 5 GHz
+   (and the ACI detector *enable* of step 7, bit 1 of that mode, clear on
+   both).
 9. **Clear TX IQ/LO coefficients**: for each core *c*: table `0x0c`
    entries `0x60 + 4c` and `0x61 + 4c` = 0, entry `0x62 + 4c` = 0;
    `radio[0x002]`…`radio[0x005]` (+ core offset) = 0;
@@ -496,7 +499,8 @@ words 52–57).
    with a software flag is not specified.)
 4. **TSSI detector bias**: *t* = the board's *pdgain* setting for the band
    (SROM variables pdgain2g / pdgain5g; 16 on the MacBookPro11,1 for
-   2.4 GHz, whose range-0 entry equals that of 9), *r* = frequency range (0 on 2.4 GHz; 5 GHz ranges 1–4, todo).
+   2.4 GHz, whose range-0 entry equals that of 9), *r* = frequency range (see "Frequency ranges"; pdgain5g is 16 on
+   the MacBookPro11,1).
    `acphy-pdgain-bias.bin` holds 20 × 5 entries of 6 bytes; the entry at
    byte offset 30·*t* + 6·*r* is (*a0*, *a1*, *a2*, *b0*, *b1*, *b2*).
    Save `PHY[0x19e]`, set bit 1; for each core *c* in *txmask*: table 7
@@ -613,11 +617,25 @@ Board values per core *c* (SROM; 2.4 GHz):
 
 - *elna*[c] = 2 × rxgains2gelnagaina*c* + 6, only if the board has an
   external 2.4 GHz LNA (*boardflags* bit 12, [srom.md](srom.md)), else 0;
-- *triso*[c] = 2 × rxgains2gtrisoa*c* + 8.
+- *triso*[c] = 2 × rxgains2gtrisoa*c* + 8;
+- *byp*[c] = rxgains2gtrelnabypa*c* if the board has the external LNA,
+  else 0.
 
-MacBookPro11,1 (deduced from the trace): *elna* = 14, 12, 14 and
-*triso* = 22, 20, 22 for cores 0, 1, 2; external 2.4 GHz LNA present.
-5 GHz uses rxgains5g{,m,h}elnagaina / trisoa by sub-band (todo).
+On 5 GHz there are three sets, each (*elna*, *triso*, *byp*) per core,
+with *x5* = external 5 GHz LNA (*boardflags* bit 28):
+
+- **low** from rxgains5g…*c*: as on 2.4 GHz with *x5*.
+- **mid** from rxgains5gm…*c*: let *e*, *t*, *b* be the raw fields, with
+  *e* = *b* = 0 if not *x5*. If (*e*, *t*, *b*) = (0, 0, 0) or (7, 15, 1)
+  (unprogrammed), mid = low. Otherwise *elna* = 2*e* + 6, *triso* =
+  2*t* + 8, *byp* = *b*.
+- **high** from rxgains5gh…*c*: likewise, falling back to mid.
+
+Channels below 100 use the low set, channels 100 and up the high set (the
+mid set is not used by these steps).
+
+MacBookPro11,1: *elna* = 14, 12, 14 and *triso* = 22, 20, 22 for cores 0,
+1, 2 on 2.4 GHz; external 2.4 and 5 GHz LNAs present.
 
 Per-core gain tables: core 0 uses tables `0x44` (gain) and `0x45` (index),
 core 1 `0x64`/`0x65`, core 2 `0x84`/`0x85`. All entries are 8 bit.
@@ -720,8 +738,8 @@ For every enabled RX core *c* (core offset +0x200·c):
 5. *a3* = split(*c*, *t3*, 1) → `PHY[0x6e2]`/`[0x6e3]`.
 6. Let *G0* = *g*[0][`PHY[0x6dc]` bit 0] (eLNA gain at the initial gain)
    and floor(*p*, *e*) = −66 (20 MHz), −63 (40 MHz), −60 (80 MHz), plus,
-   if *e*, *triso*[c] − *G0* × *byp*[c]; *byp*[c] = SROM
-   rxgains2gtrelnabypa*c* (MacBookPro11,1: 1 on all cores, deduced).
+   if *e*, *triso*[c] − *G0* × *byp*[c] (*byp* from the band's set above;
+   MacBookPro11,1 2.4 GHz: 1 on all cores).
    thr(*p*, *e*) = max(floor(*e*), −(*k* + *p*)) with *k* = 25, 22, 19 for
    20, 40, 80 MHz.
 7. *m1* = min((*e1* ? *triso*[c] : 0) − 16 − *G0*, 23 − *a1*);
@@ -812,6 +830,36 @@ each core *c*:
 Observed on channel 1, index 64: words (`0x003f`, `0xcfff`, `0xa707`) →
 table 7 `0xff00`, `0x07cf`, `0x00a7`; table `0x0c` `0x003f`.
 
+## Frequency ranges
+
+Several steps index per-range board values. Range 0 is 2.4 GHz (channel
+< 15). On 5 GHz, with *f* = 5000 + 5 × channel (MHz) and *v* = SROM
+*subband5gver* (4 if absent):
+
+| *v* | range 1 | range 2 | range 3 | range 4 |
+|---|---|---|---|---|
+| 4 | 5170 ≤ *f* < 5250 | 5250 ≤ *f* < 5500 | 5500 ≤ *f* ≤ 5744 | otherwise |
+| 0 | 5170 ≤ *f* < 5500 | 5500 ≤ *f* ≤ 5744 | otherwise | — |
+| 1 | 5170 ≤ *f* < 5250 | 5250 ≤ *f* ≤ 5744 | otherwise | — |
+| other | 4900 ≤ *f* < 5100 | 5100 ≤ *f* ≤ 5499 | otherwise | — |
+
+Range *r* selects rpcal2g (0) or rpcal5gb(*r* − 1) for the reciprocity
+coefficients and column *r* of the TSSI bias table.
+
+Observed on channel 36 (range 1): reciprocity entries (`0x27ce`, `0xc970`,
+`0x7929`), i.e. rpcal5gb0 = `0x1244`; TSSI bias table 7 `0x3cd`/`0x3dd`/
+`0x3ed` = `0x02d3`/`0x05d0`/`0x02d3` (pdgain5g 16, column 1).
+
+## MAC band switch
+
+Before a channel set that changes the band (MAC suspended):
+
+1. D11 wrapper I/O control bit 13 (`0x2000`, the PHY's "G mode") = 1 for
+   2.4 GHz, 0 for 5 GHz. `PHY[0x728]` bit 11 then reads back as set on
+   5 GHz (not written by the driver).
+2. Band-specific MAC settings (rate tables in shared memory, registers
+   `0x680`–`0x700`): todo; the PHY does not depend on them.
+
 ## Channel change at runtime
 
 Compared in the trace: the first channel set (channel 1, init flag) and the
@@ -848,6 +896,6 @@ radio `0x122` differences.
   MacBookPro11,1 variant (femctrl 2, sub 1, external PAs and LNAs) is
   specified. The "ACI board flag" is wl's interference mode, a software
   setting (on).
-- 5 GHz: per-range RX gain fields, rpcal5gb*, TX gain table T1 untested.
+- 5 GHz: only channel 36 (range 1, 20 MHz) compared with the trace.
 - MAC bandwidth programming on a bandwidth change.
 - Reset CCA variant for phyrev 2, 5, 6.

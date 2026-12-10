@@ -66,7 +66,7 @@ uses the default given.
 | pdoffset2g40ma0/1/2, …valid | `0x064` | `0x000f`, `0x00f0`, `0x0f00`, `0x8000` | |
 | pdoffset40ma0…2 | `0x065`–`0x067` | `0xffff` | |
 | pdoffset80ma0…2 | `0x068`–`0x06a` | `0xffff` | |
-| subband5gver | `0x06b` | `0xffff` | |
+| subband5gver | `0x06b` | `0xffff` | 5 GHz range layout, see [chanset.md](chanset.md) "Frequency ranges" |
 | rpcal2g | `0x0b6` | `0xffff` | reciprocity calibration, see [chanset.md](chanset.md) |
 | rpcal5gb0 / b1 / b2 / b3 | `0x0b7` / `0x0be` / `0x0bf` / `0x0c6` | `0xffff` | 5 GHz ranges 1–4 |
 | txidxcap2g / txidxcap5g | `0x0d4` / `0x0d6` | `0x0ff0` | |

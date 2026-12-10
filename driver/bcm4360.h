@@ -182,7 +182,9 @@ struct bcm4360_srom {
 	u8 epagain2g, pdgain2g, femctrl, epagain5g, pdgain5g;
 	u16 rpcal2g, rpcal5g[4];
 	u16 rxgainerr2g;
+	u16 subband5gver;
 	struct bcm4360_srom_rxgain rx2g[BCM4360_RF_CORES], rx5g[BCM4360_RF_CORES];
+	struct bcm4360_srom_rxgain rx5gm[BCM4360_RF_CORES], rx5gh[BCM4360_RF_CORES];
 };
 
 /* debug write trace (module parameter wtrace), see main.c */

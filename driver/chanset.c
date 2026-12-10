@@ -33,6 +33,38 @@ static bool cs_is_5g(u16 cs)
 	return cs & CS_BAND_MASK;
 }
 
+/* chanset.md "Frequency ranges" */
+static int freq_range(struct bcm4360_dev *dev)
+{
+	u8 ch = dev->chanspec & 0xff;
+	int f = 5000 + 5 * ch;
+	u16 v = dev->srom.subband5gver;
+
+	if (ch < 15)
+		return 0;
+	switch (v) {
+	case 4:
+	case 0xffff:	/* absent */
+		if (f >= 5170 && f < 5250)
+			return 1;
+		if (f >= 5250 && f < 5500)
+			return 2;
+		return (f >= 5500 && f <= 5744) ? 3 : 4;
+	case 0:
+		if (f >= 5170 && f < 5500)
+			return 1;
+		return (f >= 5500 && f <= 5744) ? 2 : 3;
+	case 1:
+		if (f >= 5170 && f < 5250)
+			return 1;
+		return (f >= 5250 && f <= 5744) ? 2 : 3;
+	default:
+		if (f >= 4900 && f < 5100)
+			return 1;
+		return (f >= 5100 && f <= 5499) ? 2 : 3;
+	}
+}
+
 static void phy_set(struct bcm4360_dev *dev, u16 reg, u16 bits)
 {
 	bcm4360_phy_mod(dev, reg, bits, bits);
@@ -387,6 +419,8 @@ static void band_settings(struct bcm4360_dev *dev, const struct acpt_rec **tg,
 	bcm4360_phy_write(dev, 0x1ec, g5 ? 0x9c40 : 0x0002);
 	bcm4360_phy_mod(dev, 0x2e4, 0x3f00, g5 ? 0x0800 : 0x0f00);
 	bcm4360_phy_table_write_rec(dev, tg[g5 ? 1 : 0]);
+	if (dev->srom.pdgain5g == 9 || dev->srom.pdgain5g == 16)
+		bcm4360_phy_table_write16(dev, TBL_AFE, 0x18e, g5 ? 0x0049 : 0);
 
 	for (c = 0; c < BCM4360_RF_CORES; c++) {
 		phy_set(dev, phy_core(0x727, c), 0x0004);
@@ -417,14 +451,16 @@ static void band_settings(struct bcm4360_dev *dev, const struct acpt_rec **tg,
 		bcm4360_radio_mod(dev, RADIO_CORE(0x170, c), 0x0100, 0x0100);
 	}
 
-	/* ACI detector (step 1 only, flags clear) and w2nb (flag clear) */
+	/* ACI detector (step 1 only, enable clear); w2nb: wl's mode, 5 GHz only */
 	for (c = 0; c < BCM4360_RF_CORES; c++) {
 		bcm4360_phy_mod(dev, phy_core(0x728, c), 0x3800, 0);
 		phy_set(dev, phy_core(0x721, c), 0x4000);
 	}
 	for (c = 0; c < BCM4360_RF_CORES; c++) {
-		phy_clr(dev, phy_core(0x729, c), 0x1000);
+		bcm4360_phy_mod(dev, phy_core(0x729, c), 0x1000, g5 ? 0x1000 : 0);
 		phy_set(dev, phy_core(0x721, c), 0x1000);
+		if (g5)
+			bcm4360_radio_mod(dev, RADIO_CORE(0x033, c), 0xf000, 4 << 12);
 	}
 
 	/* clear TX IQ/LO coefficients */
@@ -644,7 +680,8 @@ static u32 recip_coef(u8 k)
 
 static void recip_coeffs(struct bcm4360_dev *dev, const struct acpt_rec *c23)
 {
-	u16 v = dev->srom.rpcal2g;	/* todo: 5 GHz ranges use rpcal5gb0..3 */
+	int r = freq_range(dev);
+	u16 v = r ? dev->srom.rpcal5g[r - 1] : dev->srom.rpcal2g;
 	u64 e = recip_coef(v & 0xff) | (u64)recip_coef(v >> 8) << 24;
 	u16 g;
 	int i;
@@ -757,9 +794,13 @@ static void chan_phy_setup(struct bcm4360_dev *dev, const struct chan_fw *f,
 		bcm4360_phy_write(dev, PHY_BCAST | 0x601, bcm4360_phy_read(dev, 0x601));
 	}
 
-	/* TSSI detector bias (2.4 GHz, range 0) */
-	if (!cs_is_5g(dev->chanspec)) {
-		bias = f->bias->data + 30 * dev->srom.pdgain2g;
+	/* TSSI detector bias: row pdgain of the band, column = frequency range */
+	{
+		u8 pdg = cs_is_5g(dev->chanspec) ? dev->srom.pdgain5g : dev->srom.pdgain2g;
+
+		if (pdg >= PDG_BIAS_SIZE / 30)
+			pdg = 0;	/* not in the table; never on known boards */
+		bias = f->bias->data + 30 * pdg + 6 * freq_range(dev);
 		g = bcm4360_phy_read(dev, 0x19e);
 		phy_set(dev, 0x19e, 0x0002);
 		for (c = 0; c < BCM4360_RF_CORES; c++)
@@ -767,7 +808,7 @@ static void chan_phy_setup(struct bcm4360_dev *dev, const struct chan_fw *f,
 				bcm4360_phy_table_write16(dev, TBL_AFE, 0x3cd + 0x10 * c,
 							  (bias[c] & 7) | bias[3 + c] << 3);
 		bcm4360_phy_mod(dev, 0x19e, 0x0002, g);
-	}	/* todo: 5 GHz frequency ranges */
+	}
 
 	for (i = 0; i < 6; i++)
 		bcm4360_phy_write(dev, 0x371 + i, get_unaligned_le16(rec + 2 * (52 + i)));
@@ -810,20 +851,54 @@ static void chan_phy_setup(struct bcm4360_dev *dev, const struct chan_fw *f,
 
 /* --- chanset.md "RX gain stages", 2.4 GHz values of the MacBookPro11,1 --- */
 
-/* srom.md "Per-path fields"; 2.4 GHz only so far (todo: 5 GHz ranges) */
-static bool ext_lna_2g(struct bcm4360_dev *dev)
+/* chanset.md "RX gain stages": board values of the current band */
+static bool ext_lna(struct bcm4360_dev *dev)
 {
-	return dev->srom.boardflags & BIT(12);
+	return dev->srom.boardflags & (cs_is_5g(dev->chanspec) ? BIT(28) : BIT(12));
+}
+
+struct rxg {
+	u8 elna, triso, byp;	/* dB, dB, flag */
+};
+
+static struct rxg rxg_conv(const struct bcm4360_srom_rxgain *r, bool x)
+{
+	return (struct rxg){ x ? 2 * r->elna + 6 : 0, 2 * r->triso + 8, x ? r->byp : 0 };
+}
+
+/* mid/high sets fall back to the next lower one when unprogrammed */
+static struct rxg rxg_sub(const struct bcm4360_srom_rxgain *r, bool x, struct rxg lower)
+{
+	u8 e = x ? r->elna : 0, b = x ? r->byp : 0, t = r->triso;
+
+	if ((!e && !t && !b) || (e == 7 && t == 15 && b == 1))
+		return lower;
+	return (struct rxg){ 2 * e + 6, 2 * t + 8, b };
+}
+
+static struct rxg rx_gain(struct bcm4360_dev *dev, int c)
+{
+	const struct bcm4360_srom *s = &dev->srom;
+	bool x = ext_lna(dev);
+	struct rxg lo, mid;
+
+	if (!cs_is_5g(dev->chanspec))
+		return rxg_conv(&s->rx2g[c], x);
+	lo = rxg_conv(&s->rx5g[c], x);
+	if ((dev->chanspec & 0xff) < 100)
+		return lo;
+	mid = rxg_sub(&s->rx5gm[c], x, lo);
+	return rxg_sub(&s->rx5gh[c], x, mid);
 }
 
 static u8 elna_db(struct bcm4360_dev *dev, int c)
 {
-	return ext_lna_2g(dev) ? 2 * dev->srom.rx2g[c].elna + 6 : 0;
+	return rx_gain(dev, c).elna;
 }
 
 static u8 triso_db(struct bcm4360_dev *dev, int c)
 {
-	return 2 * dev->srom.rx2g[c].triso + 8;
+	return rx_gain(dev, c).triso;
 }
 
 static void table_write8(struct bcm4360_dev *dev, u16 id, u16 off,
@@ -868,7 +943,7 @@ static void rx_gain_stages(struct bcm4360_dev *dev, bool changed)
 	table_write8(dev, 0x0b, 0x08, t0b_8, 6);
 
 	/* LNA2 */
-	n = (!g5 && ext_lna_2g(dev)) ? (elna_db(dev, 0) >= 10 ? 4 : 5) : 6;
+	n = (!g5 && ext_lna(dev)) ? (elna_db(dev, 0) >= 10 ? 4 : 5) : 6;
 	for (i = 0; i < 7; i++) {
 		gain[i] = i == 0 ? g2[0] : i <= n ? g2[i - 1] : g2[n - 1];
 		idx[i] = i == 0 ? 1 : i <= n ? i : n;
@@ -891,8 +966,8 @@ static void rx_gain_stages(struct bcm4360_dev *dev, bool changed)
 		if (changed) {
 			bcm4360_phy_write(dev, PHY_BCAST | 0x73b, g5 ? 0x002c : 0x0018);
 			bcm4360_phy_write(dev, PHY_BCAST | 0x726, 0x000c);
-			memset(gain, g5 ? 0x10 : 3, 10);
-			memset(idx, g5 ? 5 : 2, 10);
+			memset(gain, !g5 ? 3 : ext_lna(dev) ? 7 : 0x10, 10);
+			memset(idx, !g5 ? 2 : ext_lna(dev) ? 2 : 5, 10);
 			table_write8(dev, 0x44 + 0x20 * c, 0x20, gain, 10);
 			table_write8(dev, 0x45 + 0x20 * c, 0x20, idx, 10);
 		}
@@ -1076,14 +1151,13 @@ static int clip_floor(struct bcm4360_dev *dev, int c, s8 p, bool e, s8 g0)
 	int f = base[b];
 
 	if (e)
-		f += triso_db(dev, c) - g0 * dev->srom.rx2g[c].byp;
+		f += triso_db(dev, c) - g0 * rx_gain(dev, c).byp;
 	return max(f, -(k[b] + p));
 }
 
 static void clip_detectors(struct bcm4360_dev *dev)
 {
-	bool g5 = cs_is_5g(dev->chanspec);
-	bool x = g5 ? false : ext_lna_2g(dev);	/* todo: 5 GHz ext LNA flag */
+	bool x = ext_lna(dev);
 	bool h = false, e1 = x && h, e2 = x;
 	bool b20 = (dev->chanspec & CS_BW_MASK) == CS_BW_20;
 	u8 t3 = 15, t4 = x ? 15 : 25;
@@ -1481,6 +1555,9 @@ out:
  */
 int bcm4360_set_channel(struct bcm4360_dev *dev, u16 cs)
 {
+	/* chanset.md "MAC band switch" (rate tables: todo) */
+	if (cs_is_5g(cs) != cs_is_5g(dev->chanspec))
+		d11_ioctl_mod(dev, BIT(13), cs_is_5g(cs) ? 0 : BIT(13));
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x0a0, cs);
 	return bcm4360_chanset(dev, cs, false);
 }
