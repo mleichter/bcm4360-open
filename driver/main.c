@@ -2,35 +2,312 @@
 /*
  * bcm4360: open driver for the Broadcom BCM4360 802.11ac chip.
  *
- * Skeleton only: binds the PCI device, maps BAR0 and reports the chip ID
- * from the ChipCommon core. It does not touch the radio.
+ * Hardware probe stage (see docs/spec/bring-up.md, phases 1-6):
+ *
+ *  - default (active=0): read-only. Identifies the chip, walks the
+ *    enumeration ROM, reads ChipCommon/PMU capabilities and the SPROM, and
+ *    reports the D11 core's reset and clock state. D11 registers are only
+ *    read if the core is already out of reset with its clock enabled.
+ *  - active=1: additionally takes the D11 core through the wrapper enable
+ *    sequence with the PHY clock flag, requests the HT clock, and reads the
+ *    PHY version and the radio ID registers.
+ *
+ * Nothing here touches the radio's transmit path.
  */
 
+#include <linux/bcma/bcma.h>
+#include <linux/bcma/bcma_driver_chipcommon.h>
+#include <linux/bcma/bcma_regs.h>
+#include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/pci.h>
 
-#define BCM4360_PCI_BAR0_WIN	0x80	/* PCI config: BAR0 backplane window */
-#define BCM_ENUM_BASE		0x18000000	/* ChipCommon core on the backplane */
-#define CC_CHIPID		0x00
-#define CC_CHIPID_ID_MASK	0x0000ffff
-#define CC_CHIPID_REV_MASK	0x000f0000
-#define CC_CHIPID_REV_SHIFT	16
+static bool active;
+module_param(active, bool, 0444);
+MODULE_PARM_DESC(active, "Enable the D11 core and read PHY/radio IDs (default: read-only)");
+
+#define BCM4360_ENUM_BASE	0x18000000	/* ChipCommon on the backplane */
+#define BCM4360_WIN_MASK	(~(u32)(BCMA_CORE_SIZE - 1))
+#define BCM4360_EROM_MAX	512		/* entries, sanity limit */
+#define BCM4360_MAX_CORES	16
+#define BCM4360_SPROM_OFF	0x0800		/* ChipCommon SPROM shadow */
+#define BCM4360_SPROM_WORDS	128
+
+/* Enumeration ROM entry format (spec: bring-up.md phase 1, BCMA standard) */
+#define EROM_VALID		0x00000001
+#define EROM_TAG		0x0000000e
+#define EROM_TAG_CI		0x00000000
+#define EROM_TAG_MP		0x00000002
+#define EROM_TAG_ADDR		0x00000004
+#define EROM_END		0x0000000f
+#define EROM_CIA_ID(e)		(((e) >> 8) & 0xfff)
+#define EROM_CIA_MANUF(e)	(((e) >> 20) & 0xfff)
+#define EROM_CIB_REV(e)		(((e) >> 24) & 0xff)
+#define EROM_ADDR_AG32		0x00000008	/* 64-bit address follows */
+#define EROM_ADDR_SZ(e)		(((e) >> 4) & 0x3)
+#define EROM_ADDR_SZ_SZD	3		/* size descriptor follows */
+#define EROM_ADDR_TYPE(e)	(((e) >> 6) & 0x3)
+#define EROM_ADDR_TYPE_SLAVE	0
+#define EROM_ADDR_TYPE_SWRAP	2
+#define EROM_ADDR_TYPE_MWRAP	3
+#define EROM_ADDR_PORT(e)	(((e) >> 8) & 0xf)
+#define EROM_SIZE_SG32		0x00000008	/* 64-bit size follows */
+
+/* D11 core registers (spec: register-access.md) */
+#define D11_CLKCTLST		BCMA_CLKCTLST
+#define D11_PHY_VERSION		0x03e0
+#define D11_RADIO_ADDR		0x03d8
+#define D11_RADIO_DATA		0x03da
+
+/* D11 wrapper I/O control core flag (spec: bring-up.md phase 5) */
+#define D11_IOCTL_PHY_CLK	0x0004
+
+#define BCM4360_HT_TIMEOUT_US	10000
+
+struct bcm4360_core {
+	u16 id;
+	u16 manuf;
+	u8 rev;
+	u32 base;
+	u32 wrap;
+};
 
 struct bcm4360_dev {
 	struct pci_dev *pdev;
 	void __iomem *regs;
+	u32 saved_win;
+	u32 cur_win;
+	struct bcm4360_core cores[BCM4360_MAX_CORES];
+	int ncores;
 };
+
+/* --- backplane access through the BAR0 core window --- */
+
+static int bcm4360_set_window(struct bcm4360_dev *dev, u32 addr)
+{
+	u32 win = addr & BCM4360_WIN_MASK, check;
+	int err;
+
+	if (win == dev->cur_win)
+		return 0;
+	err = pci_write_config_dword(dev->pdev, BCMA_PCI_BAR0_WIN, win);
+	if (!err)
+		err = pci_read_config_dword(dev->pdev, BCMA_PCI_BAR0_WIN, &check);
+	if (err)
+		return pcibios_err_to_errno(err);
+	if (check != win) {
+		dev_err(&dev->pdev->dev, "BAR0 window stuck at %08x (wanted %08x)\n",
+			check, win);
+		return -EIO;
+	}
+	dev->cur_win = win;
+	return 0;
+}
+
+static u32 bcm4360_read32(struct bcm4360_dev *dev, u32 addr)
+{
+	if (bcm4360_set_window(dev, addr))
+		return ~0U;
+	return ioread32(dev->regs + (addr & ~BCM4360_WIN_MASK));
+}
+
+static u16 bcm4360_read16(struct bcm4360_dev *dev, u32 addr)
+{
+	if (bcm4360_set_window(dev, addr))
+		return 0xffff;
+	return ioread16(dev->regs + (addr & ~BCM4360_WIN_MASK));
+}
+
+static void bcm4360_write32(struct bcm4360_dev *dev, u32 addr, u32 val)
+{
+	if (bcm4360_set_window(dev, addr))
+		return;
+	iowrite32(val, dev->regs + (addr & ~BCM4360_WIN_MASK));
+}
+
+static void bcm4360_write16(struct bcm4360_dev *dev, u32 addr, u16 val)
+{
+	if (bcm4360_set_window(dev, addr))
+		return;
+	iowrite16(val, dev->regs + (addr & ~BCM4360_WIN_MASK));
+}
+
+/* --- phase 1: enumeration ROM --- */
+
+static struct bcm4360_core *bcm4360_find_core(struct bcm4360_dev *dev, u16 id)
+{
+	int i;
+
+	for (i = 0; i < dev->ncores; i++)
+		if (dev->cores[i].id == id && dev->cores[i].base)
+			return &dev->cores[i];
+	return NULL;
+}
+
+static int bcm4360_scan_erom(struct bcm4360_dev *dev, u32 erom)
+{
+	struct bcm4360_core *core = NULL;
+	unsigned int i = 0;
+
+	while (i < BCM4360_EROM_MAX) {
+		u32 e = bcm4360_read32(dev, erom + 4 * i++);
+
+		if (e == ~0U)
+			return -EIO;
+		if (e == EROM_END)
+			return 0;
+		if (!(e & EROM_VALID))
+			continue;
+
+		switch (e & EROM_TAG) {
+		case EROM_TAG_CI: {
+			u32 cib = bcm4360_read32(dev, erom + 4 * i++);
+
+			if (dev->ncores == BCM4360_MAX_CORES) {
+				core = NULL;
+				break;
+			}
+			core = &dev->cores[dev->ncores++];
+			core->id = EROM_CIA_ID(e);
+			core->manuf = EROM_CIA_MANUF(e);
+			core->rev = EROM_CIB_REV(cib);
+			break;
+		}
+		case EROM_TAG_MP:
+			break;
+		case EROM_TAG_ADDR: {
+			u32 addr = e & BCM4360_WIN_MASK;
+			unsigned int type = EROM_ADDR_TYPE(e);
+
+			if (e & EROM_ADDR_AG32)
+				i++;	/* high address word: unused below 4 GiB */
+			if (EROM_ADDR_SZ(e) == EROM_ADDR_SZ_SZD) {
+				u32 sz = bcm4360_read32(dev, erom + 4 * i++);
+
+				if (sz & EROM_SIZE_SG32)
+					i++;
+			}
+			if (!core)
+				break;
+			if (type == EROM_ADDR_TYPE_SLAVE && EROM_ADDR_PORT(e) == 0 &&
+			    !core->base)
+				core->base = addr;
+			if ((type == EROM_ADDR_TYPE_MWRAP ||
+			     type == EROM_ADDR_TYPE_SWRAP) && !core->wrap)
+				core->wrap = addr;
+			break;
+		}
+		}
+	}
+	dev_warn(&dev->pdev->dev, "enumeration ROM has no end marker\n");
+	return -EIO;
+}
+
+/* --- phase 2/3: ChipCommon, PMU, SPROM --- */
+
+static void bcm4360_report_chipcommon(struct bcm4360_dev *dev,
+				      struct bcm4360_core *cc)
+{
+	u16 sprom[BCM4360_SPROM_WORDS];
+	int i;
+
+	dev_info(&dev->pdev->dev,
+		 "chipcommon: cap %08x pmu-cap %08x clkctlst %08x\n",
+		 bcm4360_read32(dev, cc->base + BCMA_CC_CAP),
+		 bcm4360_read32(dev, cc->base + BCMA_CC_PMU_CAP),
+		 bcm4360_read32(dev, cc->base + BCMA_CLKCTLST));
+
+	for (i = 0; i < BCM4360_SPROM_WORDS; i++)
+		sprom[i] = bcm4360_read16(dev, cc->base + BCM4360_SPROM_OFF + 2 * i);
+	/* Board/subsystem words only; the SPROM also holds the MAC address. */
+	dev_info(&dev->pdev->dev,
+		 "sprom: %04x %04x %04x %04x ... last %04x\n",
+		 sprom[0], sprom[1], sprom[2], sprom[3],
+		 sprom[BCM4360_SPROM_WORDS - 1]);
+}
+
+/* --- phase 5/6: D11 core --- */
+
+static bool bcm4360_d11_up(struct bcm4360_dev *dev, struct bcm4360_core *d11)
+{
+	u32 ioctl = bcm4360_read32(dev, d11->wrap + BCMA_IOCTL);
+	u32 reset = bcm4360_read32(dev, d11->wrap + BCMA_RESET_CTL);
+	u32 iost = bcm4360_read32(dev, d11->wrap + BCMA_IOST);
+
+	dev_info(&dev->pdev->dev, "d11 wrapper: ioctl %08x iost %08x resetctl %08x\n",
+		 ioctl, iost, reset);
+	return ioctl != ~0U && reset != ~0U &&
+	       (ioctl & BCMA_IOCTL_CLK) && !(reset & BCMA_RESET_CTL_RESET);
+}
+
+static void bcm4360_d11_enable(struct bcm4360_dev *dev, struct bcm4360_core *d11)
+{
+	u32 w = d11->wrap;
+
+	bcm4360_write32(dev, w + BCMA_IOCTL,
+			D11_IOCTL_PHY_CLK | BCMA_IOCTL_FGC | BCMA_IOCTL_CLK);
+	bcm4360_read32(dev, w + BCMA_IOCTL);
+	bcm4360_write32(dev, w + BCMA_RESET_CTL, BCMA_RESET_CTL_RESET);
+	udelay(1);
+	bcm4360_write32(dev, w + BCMA_RESET_CTL, 0);
+	udelay(1);
+	bcm4360_write32(dev, w + BCMA_IOCTL, D11_IOCTL_PHY_CLK | BCMA_IOCTL_CLK);
+	bcm4360_read32(dev, w + BCMA_IOCTL);
+	udelay(1);
+}
+
+static int bcm4360_d11_force_ht(struct bcm4360_dev *dev, struct bcm4360_core *d11)
+{
+	u32 reg = d11->base + D11_CLKCTLST, v;
+	int t;
+
+	v = bcm4360_read32(dev, reg);
+	bcm4360_write32(dev, reg, v | BCMA_CLKCTLST_FORCEHT);
+	for (t = 0; t < BCM4360_HT_TIMEOUT_US; t += 10) {
+		v = bcm4360_read32(dev, reg);
+		if (v & BCMA_CLKCTLST_HAVEHT)
+			return 0;
+		udelay(10);
+	}
+	dev_err(&dev->pdev->dev, "d11: no HT clock (clkctlst %08x)\n", v);
+	return -ETIMEDOUT;
+}
+
+static void bcm4360_report_d11(struct bcm4360_dev *dev, struct bcm4360_core *d11)
+{
+	u16 phyver, radio_rev, radio_id;
+
+	dev_info(&dev->pdev->dev, "d11: clkctlst %08x\n",
+		 bcm4360_read32(dev, d11->base + D11_CLKCTLST));
+
+	/* phase 6 (spec: hardware.md, register-access.md) */
+	phyver = bcm4360_read16(dev, d11->base + D11_PHY_VERSION);
+	dev_info(&dev->pdev->dev, "phy version %04x: type %u rev %u analog %u\n",
+		 phyver, (phyver >> 8) & 0xf, phyver & 0xff, phyver >> 12);
+
+	if (!active)
+		return;
+	bcm4360_write16(dev, d11->base + D11_RADIO_ADDR, 0x0000);
+	radio_rev = bcm4360_read16(dev, d11->base + D11_RADIO_DATA);
+	bcm4360_write16(dev, d11->base + D11_RADIO_ADDR, 0x0001);
+	radio_id = bcm4360_read16(dev, d11->base + D11_RADIO_DATA);
+	dev_info(&dev->pdev->dev, "radio id %04x rev %u\n", radio_id, radio_rev);
+}
+
+/* --- probe --- */
 
 static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
+	struct bcm4360_core *cc, *d11;
 	struct bcm4360_dev *dev;
-	u32 chipid;
-	int err;
+	u32 chipid, erom;
+	int err, i;
 
 	dev = devm_kzalloc(&pdev->dev, sizeof(*dev), GFP_KERNEL);
 	if (!dev)
 		return -ENOMEM;
 	dev->pdev = pdev;
+	pci_set_drvdata(pdev, dev);
 
 	err = pcim_enable_device(pdev);
 	if (err)
@@ -40,20 +317,59 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (IS_ERR(dev->regs))
 		return PTR_ERR(dev->regs);
 
-	pci_set_master(pdev);
-
-	/* Point the BAR0 window at ChipCommon and read the chip ID. */
-	err = pci_write_config_dword(pdev, BCM4360_PCI_BAR0_WIN, BCM_ENUM_BASE);
+	err = pci_read_config_dword(pdev, BCMA_PCI_BAR0_WIN, &dev->saved_win);
 	if (err)
 		return pcibios_err_to_errno(err);
+	dev->cur_win = ~0U;
 
-	chipid = ioread32(dev->regs + CC_CHIPID);
-	dev_info(&pdev->dev, "chip %04x rev %u\n",
-		 chipid & CC_CHIPID_ID_MASK,
-		 (chipid & CC_CHIPID_REV_MASK) >> CC_CHIPID_REV_SHIFT);
+	/* phase 1 */
+	chipid = bcm4360_read32(dev, BCM4360_ENUM_BASE + BCMA_CC_ID);
+	if (chipid == ~0U) {
+		dev_err(&pdev->dev, "chip does not respond\n");
+		err = -EIO;
+		goto out;
+	}
+	dev_info(&pdev->dev, "chip %04x rev %u (id %08x)%s\n",
+		 chipid & BCMA_CC_ID_ID, (chipid & BCMA_CC_ID_REV) >> BCMA_CC_ID_REV_SHIFT,
+		 chipid, active ? ", active mode" : ", read-only mode");
 
-	pci_set_drvdata(pdev, dev);
-	return 0;
+	erom = bcm4360_read32(dev, BCM4360_ENUM_BASE + BCMA_CC_EROM);
+	err = bcm4360_scan_erom(dev, erom);
+	if (err)
+		goto out;
+	for (i = 0; i < dev->ncores; i++)
+		dev_info(&pdev->dev, "core %d: manuf %03x id %03x rev %u base %08x wrap %08x\n",
+			 i, dev->cores[i].manuf, dev->cores[i].id, dev->cores[i].rev,
+			 dev->cores[i].base, dev->cores[i].wrap);
+
+	cc = bcm4360_find_core(dev, BCMA_CORE_CHIPCOMMON);
+	d11 = bcm4360_find_core(dev, BCMA_CORE_80211);
+	if (!cc || !d11 || !d11->wrap) {
+		dev_err(&pdev->dev, "ChipCommon or D11 core missing\n");
+		err = -ENODEV;
+		goto out;
+	}
+
+	/* phase 2/3 */
+	bcm4360_report_chipcommon(dev, cc);
+
+	/* phase 5/6 */
+	if (active) {
+		bcm4360_d11_enable(dev, d11);
+		if (bcm4360_d11_force_ht(dev, d11)) {
+			err = -EIO;
+			goto out;
+		}
+	}
+	if (bcm4360_d11_up(dev, d11))
+		bcm4360_report_d11(dev, d11);
+	else
+		dev_info(&pdev->dev, "d11 core is down; not touching its registers\n");
+
+	err = 0;
+out:
+	pci_write_config_dword(pdev, BCMA_PCI_BAR0_WIN, dev->saved_win);
+	return err;
 }
 
 static void bcm4360_remove(struct pci_dev *pdev)
@@ -74,5 +390,5 @@ static struct pci_driver bcm4360_driver = {
 };
 module_pci_driver(bcm4360_driver);
 
-MODULE_DESCRIPTION("Open driver for Broadcom BCM4360 802.11ac (skeleton)");
+MODULE_DESCRIPTION("Open driver for Broadcom BCM4360 802.11ac (hardware probe stage)");
 MODULE_LICENSE("GPL");
