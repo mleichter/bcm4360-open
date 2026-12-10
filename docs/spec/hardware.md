@@ -88,3 +88,14 @@ hardware:
   word 0 = `0x94`. Afterwards MAC control reads `0x84020402`: bit 31 (G-mode
   in `b43` naming) was set by the running microcode, since the initial values
   do not write MAC control.
+- phases 8 and 9 (`stage=9`): TX buffer size read as 1536 units; buffer
+  table busy bit clears immediately for all 42 entries; DMA control and ring
+  address registers read back as written (the RX pointer register keeps only
+  the low 16 bits); shared memory byte `0x92` = `0x0acc` as in the trace;
+  band initial values (73 entries) written. MAC control reads `0xc4020402`
+  after the 8b write of `0x44020402` (bit 31 set again by the microcode).
+  Radio regulator ready on the first poll (`radio[0x40b]` = `0x0189`). RC
+  calibration: pass 0 → 165 (trace 164, one count of measurement noise),
+  pass 1 → 10, pass 2 → 15, matching the proprietary driver. Teardown
+  (radio off, DMA off, PSM halted, core reset) leaves the card usable by
+  `wl` again.
