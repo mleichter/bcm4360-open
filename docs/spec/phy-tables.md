@@ -78,7 +78,7 @@ all 50 radio writes of the traced channel set.
 
 ## Channel-set constants `acphy-chanset-rev0.bin`
 
-Same format as the initial table set, 9 records (C0–C8), written at the
+Same format as the initial table set, 23 records (C0–C22), written at the
 points listed in [chanset.md](chanset.md#analog-filters-and-channel-tables-step-52-second-part):
 
 | Record | Table | Width | Offset | Entries |
@@ -92,8 +92,13 @@ points listed in [chanset.md](chanset.md#analog-filters-and-channel-tables-step-
 | C6 | `0x07` | 16 | `0x137` | 2 |
 | C7 | `0x07` | 16 | `0x000` | 16 |
 | C8 | `0x10` | 32 | `0x4c4` | 243 |
+| C9–C14 | `0x07` | 16 | `0x030`, `0x0a0`, `0x040`, `0x0b0`, `0x050`, `0x0c0` | 8 each (20/40 MHz) |
+| C15–C20 | `0x07` | 16 | same offsets | 8 each (80 MHz) |
+| C21 | `0x07` | 16 | `0x010` | 16 |
+| C22 | `0x07` | 16 | `0x080` | 16 |
 
-**Verified:** all nine records match the traced writes of the channel set.
+**Verified:** all records except C15–C20 match the traced writes of the
+channel set (C15–C20 are for 80 MHz, not traced yet).
 C0 is the front-end control map for femctrl 2, sub 1 (MacBookPro11,1).
 
 ## TX gain tables `acphy-txgain-2069r4.bin`

@@ -119,7 +119,7 @@ change nothing.
 2. With the init flag: **init-only PHY settings**, then **analog filters
    and channel tables** (sections below).
 3. If band changed: **band-dependent settings** (section below).
-4. If bandwidth changed: **bandwidth-dependent settings** (todo).
+4. If bandwidth changed: **bandwidth-dependent settings** (section below).
 5. Channel-dependent PHY setup from the tuning record (todo).
 6. Further steps (todo, in this order): channel smoothing, RX/TX filter and
    spur setup, reset CCA and a band-specific fix, TX power per core,
@@ -348,11 +348,101 @@ Observed: `PHY[0x2e4]` `0x0420` → `0x0f20`; `radio[0x01a]`
 `0x0004` → `0x0014`; `radio[0x54b]` → `0x0101`, `radio[0x54c]` → `0x0100`;
 `PHY[0x2d1]` `0x2024` → `0x2444`, `PHY[0x2d2]` `0x2224` → `0x2444`.
 
+## Bandwidth-dependent settings (step 5.4)
+
+For phyrev 0, 1 (and 3 where noted). Bandwidth from chanspec bits
+`0x3800`: `0x1000` = 20 MHz, `0x1800` = 40 MHz, `0x2000` = 80 MHz.
+
+1. Save *g4* = `PHY[0x19e]`; set bit 1.
+2. Read-modify-write the following fields:
+
+   | Register | Bits | 20 MHz | 40 MHz | 80 MHz |
+   |---|---|---|---|---|
+   | `PHY[0x076]` | 0–2 | 1 | 2 | 3 |
+   | `PHY[0x140]` | 11 | 1 | 0 | 0 |
+   | `PHY[0x164]` | 4 | 1 | 0 | 0 |
+   | `PHY[0x180]` | 0–4 | `0x15` | `0x0b` | `0x05` |
+   | `PHY[0x181]` | 0–10 | `0x146` | `0x181` | `0x17a` |
+   | `PHY[0x182]` | 0–10 | `0x088` | `0x05a` | `0x09e` |
+   | `PHY[0x183]` | 0–10 | `0x146` | `0x181` | `0x17a` |
+   | `PHY[0x184]` | 0–10 | `0x76e` | `0x793` | `0x7ca` |
+   | `PHY[0x185]` | 0–10 | `0x1a8` | `0x1b7` | `0x1b2` |
+   | `PHY[0x186]` | 0–10 | `0x0a3` | `0x0c1` | `0x0bd` |
+   | `PHY[0x187]` | 0–10 | `0x0f4` | `0x102` | `0x114` |
+   | `PHY[0x188]` | 0–10 | `0x0a3` | `0x0c1` | `0x0bd` |
+   | `PHY[0x189]` | 0–10 | `0x684` | `0x6c0` | `0x6d6` |
+   | `PHY[0x18a]` | 0–10 | `0x0ad` | `0x0a9` | `0x0a2` |
+   | `PHY[0x18b]` | 0–10 | `0x0e5` | `0x162` | `0x16c` |
+   | `PHY[0x18c]` | 0–10 | `0x068` | `0x042` | `0x06f` |
+   | `PHY[0x18d]` | 0–10 | `0x0e5` | `0x162` | `0x16c` |
+   | `PHY[0x18e]` | 0–10 | `0x6be` | `0x75c` | `0x793` |
+   | `PHY[0x18f]` | 0–10 | `0x19e` | `0x1b3` | `0x1b2` |
+   | `PHY[0x190]` | 0–10 | `0x073` | `0x0b1` | `0x0b6` |
+   | `PHY[0x191]` | 0–10 | `0x0b2` | `0x0ed` | `0x0ff` |
+   | `PHY[0x192]` | 0–10 | `0x073` | `0x0b1` | `0x0b6` |
+   | `PHY[0x193]` | 0–10 | `0x5fe` | `0x692` | `0x6b4` |
+   | `PHY[0x194]` | 0–10 | `0x0cc` | `0x0af` | `0x0a8` |
+   | `PHY[0x1b5]` | 0–7 | `0x97` | `0x8b` | `0x97` |
+
+   In this order. 5 GHz only, then:
+
+   | Register | Bits | 20 MHz | 40/80 MHz |
+   |---|---|---|---|
+   | `PHY[0x250]` | 0–7 | `0x19` | `0x32` |
+   | `PHY[0x261]` | 0–11 | `0x014` | `0x028` |
+   | `PHY[0x262]` | 0–11 | `0x0c8` | `0x190` |
+   | `PHY[0x263]` | 0–11 | `0x019` | `0x032` |
+
+   Then, all bands:
+
+   | Register | Bits | 20 MHz | 40 MHz | 80 MHz |
+   |---|---|---|---|---|
+   | `PHY[0x312]` | 0–7 | `0x13` | `0x13` | `0x09` |
+   | `PHY[0x313]` | 8–15 | `0x13` | `0x13` | `0x09` |
+
+3. For each core (+ core offset):
+
+   | Register | Bits | 20 MHz | 40 MHz | 80 MHz |
+   |---|---|---|---|---|
+   | `PHY[0x6ed]` | 0–7 | `0x0a` | `0x14` | `0x14` |
+   | `PHY[0x6ef]` | 0–7 | `0x17` | `0x2a` | `0x54` |
+   | `PHY[0x6ef]` | 8–15 | `0x0e` | `0x16` | `0x2c` |
+
+4. For each core: `PHY[0x6ef]` bits 0–7 = `0x0f` / `0x1e` / `0x3c` (20 / 40 /
+   80 MHz). (phyrev 2, 5, 6 depend on a board flag; todo.)
+5. TX filter entry 8 only: as in the TX filter step above, but for *i* = 8
+   alone and setting bits 3–5 and 6–8 of *v* (both) to *q*, leaving the
+   other fields: *q* = 3 / 4 / 5 for phyrev < 2, 5 / 5 / 6 otherwise
+   (20 / 40 / 80 MHz).
+6. phyrev 0 only: `PHY[B|0x6d4]` = `0x0cc0` (80 MHz) or `0x0c60`.
+7. phyrev < 2 or 3: table 4, 8-bit entries: at offset 1 write
+   (8, 6, 4) and at offset `0x3d` write (4, 6, 8) for 20 MHz; for 40 and
+   80 MHz write (0, 0, 0) at both offsets.
+8. For each core: `PHY[0x73a]` bit 7 = 1 (phyrev 0 and not 80 MHz: 0);
+   set bit 9 of `PHY[0x725]` (+ core offset).
+9. 80 MHz only: table `0x14`, 48-bit entries `0x30`, `0x31`, `0x32` =
+   words (`0x0fd2`, `0x0096`, 0), (`0x0fc2`, `0x0086`, 0),
+   (`0x0fd2`, `0x0086`, 0).
+10. Write records C9–C14 (20 and 40 MHz) or C15–C20 (80 MHz) of
+    `acphy-chanset-rev0.bin`.
+11. Table `0x14`, 48-bit entry `0x33` = words (*w0*, *w1*, *w2*): 20 MHz
+    (`0xe800`, `0x0084`), 40 MHz (`0x4800`, `0x0084`), 80 MHz (`0x0800`,
+    `0x0086`). The proprietary driver leaves *w2* uninitialised (observed
+    `0xca33`, stack contents); this specification writes 0.
+12. Write records C21 and C22.
+13. phyrev 2, 5, 6: `PHY[0x171]`, `PHY[0x16e]` (todo). All others:
+    `PHY[0x197]` = `0x0014`, `PHY[0x198]` = `0x0010` (20 MHz), or `0x001e`
+    and `0x0014`.
+14. Restore bit 1 of `PHY[0x19e]` from *g4*.
+
+Only 20 MHz is traced (channel 1). The 40 and 80 MHz values, step 9 and
+records C15–C20 are not yet verified on hardware.
+
 ## Open points
 
 - SPROM fields *femctrl*, *boardflags2*, *boardflags3* and the ACI board
   flag; the values above are those of the MacBookPro11,1.
-- Steps 5.4–5.6 (bandwidth settings, channel PHY setup, TX power,
+- Steps 5.5–5.6 (channel PHY setup, TX power,
   RX gain error).
 - MAC bandwidth programming on a bandwidth change.
 - Reset CCA variant for phyrev 2, 5, 6.

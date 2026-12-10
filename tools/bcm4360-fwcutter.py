@@ -59,7 +59,7 @@ TABLE_ENTRY = 24		# u64 data pointer, u32 count, id, offset, width
 # file -> (sha256, [(source, table id, width, start offset, entries)])
 CHANSET_SETS = {
     "acphy-chanset-rev0.bin": (
-        "07ac22a89736900cc3b6ea6e7aed0552483e2eb0514955ada3d0184a6a7b05c8", [
+        "76f412a34800f7bafe05f119b6429e3eb4db89ffecb1c9508b8195c3731c09b1", [
         ((".rodata", 0x2ccba0), 0x0a, 8, 0x020, 32),	# FEM control, femctrl 2/1
         ((".data", 0xd9f70), 0x07, 16, 0x020, 16),
         ((".data", 0xd9f90), 0x07, 16, 0x090, 16),
@@ -69,6 +69,20 @@ CHANSET_SETS = {
         ((".data", 0xd9fb4), 0x07, 16, 0x137, 2),
         ((".data", 0xda000), 0x07, 16, 0x000, 16),	# phyrev 0/1
         (("acphy_txv_for_spexp", 0), 0x10, 32, 0x4c4, 243),
+        ((".data", 0xda080), 0x07, 16, 0x030, 8),	# 20/40 MHz
+        ((".data", 0xda090), 0x07, 16, 0x0a0, 8),
+        ((".data", 0xda0a0), 0x07, 16, 0x040, 8),
+        ((".data", 0xda0b0), 0x07, 16, 0x0b0, 8),
+        ((".data", 0xda0c0), 0x07, 16, 0x050, 8),
+        ((".data", 0xda0d0), 0x07, 16, 0x0c0, 8),
+        ((".data", 0xda020), 0x07, 16, 0x030, 8),	# 80 MHz
+        ((".data", 0xda030), 0x07, 16, 0x0a0, 8),
+        ((".data", 0xda040), 0x07, 16, 0x040, 8),
+        ((".data", 0xda050), 0x07, 16, 0x0b0, 8),
+        ((".data", 0xda060), 0x07, 16, 0x050, 8),
+        ((".data", 0xda070), 0x07, 16, 0x0c0, 8),
+        ((".data", 0xda0e0), 0x07, 16, 0x010, 16),
+        ((".data", 0xda100), 0x07, 16, 0x080, 16),
     ]),
     # TX gain tables, radio rev 4, external PA (chanset.md step 5.3)
     "acphy-txgain-2069r4.bin": (

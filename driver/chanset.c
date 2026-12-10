@@ -234,7 +234,7 @@ static void init_only_settings(struct bcm4360_dev *dev, u8 phyrev)
 
 /* --- chanset.md "Analog filters and channel tables" --- */
 
-#define CS_RECS		9	/* records C0-C8 of acphy-chanset-rev0.bin */
+#define CS_RECS		23	/* records C0-C22 of acphy-chanset-rev0.bin */
 #define TBL_FEM		0x0a
 #define TBL_AFE		0x07
 #define CC_CHIPCTL	0x028
@@ -451,6 +451,161 @@ static void band_settings(struct bcm4360_dev *dev, const struct acpt_rec **tg,
 	bcm4360_phy_mod(dev, 0x19e, 0x0002, g3);
 }
 
+/* --- chanset.md "Bandwidth-dependent settings" --- */
+
+#define CS_BW_20	0x1000
+#define CS_BW_40	0x1800
+#define CS_BW_80	0x2000
+#define TBL_DIG		0x04
+#define TBL_14		0x14
+
+struct bw_field {
+	u16 reg, mask, v[3];	/* 20, 40, 80 MHz */
+};
+
+static const struct bw_field bw_fields[] = {
+	{ 0x076, 0x0007, { 0x001, 0x002, 0x003 } },
+	{ 0x140, 0x0800, { 0x800, 0x000, 0x000 } },
+	{ 0x164, 0x0010, { 0x010, 0x000, 0x000 } },
+	{ 0x180, 0x001f, { 0x015, 0x00b, 0x005 } },
+	{ 0x181, 0x07ff, { 0x146, 0x181, 0x17a } },
+	{ 0x182, 0x07ff, { 0x088, 0x05a, 0x09e } },
+	{ 0x183, 0x07ff, { 0x146, 0x181, 0x17a } },
+	{ 0x184, 0x07ff, { 0x76e, 0x793, 0x7ca } },
+	{ 0x185, 0x07ff, { 0x1a8, 0x1b7, 0x1b2 } },
+	{ 0x186, 0x07ff, { 0x0a3, 0x0c1, 0x0bd } },
+	{ 0x187, 0x07ff, { 0x0f4, 0x102, 0x114 } },
+	{ 0x188, 0x07ff, { 0x0a3, 0x0c1, 0x0bd } },
+	{ 0x189, 0x07ff, { 0x684, 0x6c0, 0x6d6 } },
+	{ 0x18a, 0x07ff, { 0x0ad, 0x0a9, 0x0a2 } },
+	{ 0x18b, 0x07ff, { 0x0e5, 0x162, 0x16c } },
+	{ 0x18c, 0x07ff, { 0x068, 0x042, 0x06f } },
+	{ 0x18d, 0x07ff, { 0x0e5, 0x162, 0x16c } },
+	{ 0x18e, 0x07ff, { 0x6be, 0x75c, 0x793 } },
+	{ 0x18f, 0x07ff, { 0x19e, 0x1b3, 0x1b2 } },
+	{ 0x190, 0x07ff, { 0x073, 0x0b1, 0x0b6 } },
+	{ 0x191, 0x07ff, { 0x0b2, 0x0ed, 0x0ff } },
+	{ 0x192, 0x07ff, { 0x073, 0x0b1, 0x0b6 } },
+	{ 0x193, 0x07ff, { 0x5fe, 0x692, 0x6b4 } },
+	{ 0x194, 0x07ff, { 0x0cc, 0x0af, 0x0a8 } },
+	{ 0x1b5, 0x00ff, { 0x097, 0x08b, 0x097 } },
+};
+
+static const struct bw_field bw_fields_5g[] = {
+	{ 0x250, 0x00ff, { 0x019, 0x032, 0x032 } },
+	{ 0x261, 0x0fff, { 0x014, 0x028, 0x028 } },
+	{ 0x262, 0x0fff, { 0x0c8, 0x190, 0x190 } },
+	{ 0x263, 0x0fff, { 0x019, 0x032, 0x032 } },
+};
+
+static const struct bw_field bw_fields_tail[] = {
+	{ 0x312, 0x00ff, { 0x0013, 0x0013, 0x0009 } },
+	{ 0x313, 0xff00, { 0x1300, 0x1300, 0x0900 } },
+};
+
+static void bw_apply(struct bcm4360_dev *dev, const struct bw_field *f, int n, int b)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		bcm4360_phy_mod(dev, f[i].reg, f[i].mask, f[i].v[b]);
+}
+
+static void table_write48(struct bcm4360_dev *dev, u16 id, u16 off,
+			  u16 w0, u16 w1, u16 w2)
+{
+	bcm4360_phy_write(dev, 0x00d, id);
+	bcm4360_phy_write(dev, 0x00e, off);
+	bcm4360_phy_write(dev, 0x011, w0);
+	d11_write16(dev, D11_PHY_DATA, w1);
+	d11_write16(dev, D11_PHY_DATA, w2);
+}
+
+static void table_write8x3(struct bcm4360_dev *dev, u16 id, u16 off,
+			   u8 a, u8 b, u8 c)
+{
+	bcm4360_phy_write(dev, 0x00d, id);
+	bcm4360_phy_write(dev, 0x00e, off);
+	bcm4360_phy_write(dev, 0x00f, a);
+	bcm4360_phy_write(dev, 0x00f, b);
+	bcm4360_phy_write(dev, 0x00f, c);
+}
+
+static void bw_settings(struct bcm4360_dev *dev, const struct acpt_rec **c,
+			u8 phyrev)
+{
+	static const u8 p6ed[3] = { 0x0a, 0x14, 0x14 };
+	static const u8 p6ef_lo[3] = { 0x17, 0x2a, 0x54 };
+	static const u8 p6ef_hi[3] = { 0x0e, 0x16, 0x2c };
+	static const u8 p6ef_fin[3] = { 0x0f, 0x1e, 0x3c };
+	static const u16 t33[3][2] = { { 0xe800, 0x84 }, { 0x4800, 0x84 },
+				       { 0x0800, 0x86 } };
+	u16 bwf = dev->chanspec & CS_BW_MASK, g4, lo, hi;
+	int b = bwf == CS_BW_20 ? 0 : bwf == CS_BW_40 ? 1 : 2;
+	u8 q;
+	u32 v;
+	int core, i;
+
+	g4 = bcm4360_phy_read(dev, 0x19e);
+	phy_set(dev, 0x19e, 0x0002);
+
+	bw_apply(dev, bw_fields, ARRAY_SIZE(bw_fields), b);
+	if (cs_is_5g(dev->chanspec))
+		bw_apply(dev, bw_fields_5g, ARRAY_SIZE(bw_fields_5g), b);
+	bw_apply(dev, bw_fields_tail, ARRAY_SIZE(bw_fields_tail), b);
+
+	for (core = 0; core < BCM4360_RF_CORES; core++) {
+		bcm4360_phy_mod(dev, phy_core(0x6ed, core), 0x00ff, p6ed[b]);
+		bcm4360_phy_mod(dev, phy_core(0x6ef, core), 0x00ff, p6ef_lo[b]);
+		bcm4360_phy_mod(dev, phy_core(0x6ef, core), 0xff00, p6ef_hi[b] << 8);
+	}
+	for (core = 0; core < BCM4360_RF_CORES; core++)
+		bcm4360_phy_mod(dev, phy_core(0x6ef, core), 0x00ff, p6ef_fin[b]);
+
+	/* TX filter entry 8: bits 3-5 and 6-8 */
+	q = phyrev < 2 ? 3 + b : (b == 2 ? 6 : 5);
+	for (core = 0; core < BCM4360_RF_CORES; core++) {
+		lo = 0x142 + 0x10 * core + 8;
+		hi = 0x362 + 0x10 * core + 8;
+		v = afe_read32(dev, lo, hi);
+		v = (v & ~0x1f8U) | q << 3 | q << 6;
+		afe_write32(dev, lo, hi, v);
+	}
+
+	if (phyrev == 0)
+		bcm4360_phy_write(dev, PHY_BCAST | 0x6d4, b == 2 ? 0x0cc0 : 0x0c60);
+	if (phyrev < 2 || phyrev == 3) {
+		if (b == 0) {
+			table_write8x3(dev, TBL_DIG, 0x01, 8, 6, 4);
+			table_write8x3(dev, TBL_DIG, 0x3d, 4, 6, 8);
+		} else {
+			table_write8x3(dev, TBL_DIG, 0x01, 0, 0, 0);
+			table_write8x3(dev, TBL_DIG, 0x3d, 0, 0, 0);
+		}
+	}
+	for (core = 0; core < BCM4360_RF_CORES; core++) {
+		bcm4360_phy_mod(dev, phy_core(0x73a, core), 0x0080,
+				(phyrev == 0 && b != 2) ? 0 : 0x0080);
+		phy_set(dev, phy_core(0x725, core), 0x0200);
+	}
+	if (b == 2) {
+		table_write48(dev, TBL_14, 0x30, 0x0fd2, 0x0096, 0);
+		table_write48(dev, TBL_14, 0x31, 0x0fc2, 0x0086, 0);
+		table_write48(dev, TBL_14, 0x32, 0x0fd2, 0x0086, 0);
+	}
+	for (i = 0; i < 6; i++)
+		bcm4360_phy_table_write_rec(dev, c[(b == 2 ? 15 : 9) + i]);
+	table_write48(dev, TBL_14, 0x33, t33[b][0], t33[b][1], 0);
+	bcm4360_phy_table_write_rec(dev, c[21]);
+	bcm4360_phy_table_write_rec(dev, c[22]);
+	if (phyrev != 2 && phyrev != 5 && phyrev != 6) {
+		bcm4360_phy_write(dev, 0x197, b == 0 ? 0x0014 : 0x001e);
+		bcm4360_phy_write(dev, 0x198, b == 0 ? 0x0010 : 0x0014);
+	}
+
+	bcm4360_phy_mod(dev, 0x19e, 0x0002, g4);
+}
+
 static const u8 *find_record(const struct firmware *fw, u8 ch)
 {
 	size_t i;
@@ -494,7 +649,7 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		goto out;
 	}
 
-	if (init) {
+	if (init || (cs & CS_BW_MASK) != (dev->chanspec & CS_BW_MASK)) {
 		err = request_firmware(&cfw, BCM4360_FW_CHANSET, &dev->pdev->dev);
 		if (!err && (bcm4360_acpt_index(cfw, crec, CS_RECS, &ncrec) ||
 			     ncrec != CS_RECS))
@@ -551,7 +706,9 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 	}
 	if (band_chg)
 		band_settings(dev, trec, phyrev);
-	/* todo: chanset.md steps 5.4-5.6 */
+	if (bw_chg)
+		bw_settings(dev, crec, phyrev);
+	/* todo: chanset.md steps 5.5-5.6 */
 
 	/* 6. release */
 	crs_release(dev);
@@ -570,6 +727,11 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 			 bcm4360_phy_table_read16(dev, TBL_AFE, 0x06b),
 			 bcm4360_phy_table_read16(dev, TBL_AFE, 0x441),
 			 bcm4360_phy_table_read16(dev, TBL_AFE, 0x440));
+	dev_info(&dev->pdev->dev,
+		 "bw (trace): phy[0x181/0x194/0x6ef] %04x/%04x/%04x (0146/00cc/0e0f) tbl7[0x14a] %04x (48db)\n",
+		 bcm4360_phy_read(dev, 0x181), bcm4360_phy_read(dev, 0x194),
+		 bcm4360_phy_read(dev, 0x6ef),
+		 bcm4360_phy_table_read16(dev, TBL_AFE, 0x14a));
 	dev_info(&dev->pdev->dev,
 		 "band (trace): phy[0x2e4/0x2d1/0x2d2] %04x/%04x/%04x (0f20/2444/2444) radio[0x01a/0x54b/0x54c] %04x/%04x/%04x (0014/0101/0100)\n",
 		 bcm4360_phy_read(dev, 0x2e4), bcm4360_phy_read(dev, 0x2d1),
