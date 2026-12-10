@@ -495,8 +495,8 @@ words 52–57).
 3. `PHY[B|0x601]` = `PHY[0x601]`. (A special case for 5310 MHz at 40 MHz
    with a software flag is not specified.)
 4. **TSSI detector bias**: *t* = the board's *pdgain* setting for the band
-   (SROM variables pdgain2g / pdgain5g; 9 on the MacBookPro11,1 for
-   2.4 GHz), *r* = frequency range (0 on 2.4 GHz; 5 GHz ranges 1–4, todo).
+   (SROM variables pdgain2g / pdgain5g; 16 on the MacBookPro11,1 for
+   2.4 GHz, whose range-0 entry equals that of 9), *r* = frequency range (0 on 2.4 GHz; 5 GHz ranges 1–4, todo).
    `acphy-pdgain-bias.bin` holds 20 × 5 entries of 6 bytes; the entry at
    byte offset 30·*t* + 6·*r* is (*a0*, *a1*, *a2*, *b0*, *b1*, *b2*).
    Save `PHY[0x19e]`, set bit 1; for each core *c* in *txmask*: table 7

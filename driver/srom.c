@@ -89,7 +89,7 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 		 s->boardtype, s->subvendor, s->boardrev, s->boardflags,
 		 s->boardflags2, s->boardflags3, s->txchain, s->rxchain);
 	dev_info(&dev->pdev->dev,
-		 "sprom (deduced): femctrl %u (2) sub %u (1) pdgain2g %u (9) epagain2g %u rpcal2g %04x (137c) rx2g elna %u/%u/%u (4/3/4) triso %u/%u/%u (7/6/7) byp %u/%u/%u (1/1/1) extlna2g bf %u bf2 %u (1) radioflag bf %u (0) rxgainerr2g %04x\n",
+		 "sprom (deduced): femctrl %u (2) sub %u (1) pdgain2g %u (16) epagain2g %u rpcal2g %04x (137c) rx2g elna %u/%u/%u (4/3/4) triso %u/%u/%u (7/6/7) byp %u/%u/%u (1/1/1) extlna2g bf %u (1) bf2 %u radioflag bf %u (0) rxgainerr2g %04x\n",
 		 s->femctrl, s->boardflags3 & 7, s->pdgain2g, s->epagain2g, s->rpcal2g,
 		 s->rx2g[0].elna, s->rx2g[1].elna, s->rx2g[2].elna,
 		 s->rx2g[0].triso, s->rx2g[1].triso, s->rx2g[2].triso,

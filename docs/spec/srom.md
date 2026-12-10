@@ -97,8 +97,8 @@ The PHY driver reads these bits (names are descriptive, not Broadcom's):
 | boardflags3 | 8, 9, 10 | (PHY attach; meaning todo) | — |
 
 (The assignment of the PHY's flag words to boardflags / boardflags2 was
-derived from the PHY code and is checked against the MacBookPro11,1 SPROM:
-see below.)
+derived from the PHY code and confirmed with the MacBookPro11,1 SPROM, see
+below.)
 
 ## Per-path fields
 
@@ -127,16 +127,24 @@ absent on the MacBookPro11,1 and defaults to **1** (chanset step 5.6.9).
 
 ## MacBookPro11,1
 
-Values that the channel set needs, deduced from the trace before the SPROM
-was parsed (the driver logs the parsed values next to these):
+Parsed on hardware (2026-12-10): revision 11, CRC residue `0x9f`. The
+values the channel set needs match those deduced earlier from the trace,
+except pdgain2g:
 
-| Field | Deduced |
-|---|---|
-| femctrl / boardflags3 bits 0–2 | 2 / 1 |
-| pdgain2g | 9 |
-| rpcal2g | `0x137c` |
-| rxgains2gelnagaina0/1/2 | 4 / 3 / 4 (*elna* 14 / 12 / 14) |
-| rxgains2gtrisoa0/1/2 | 7 / 6 / 7 (*triso* 22 / 20 / 22) |
-| rxgains2gtrelnabypa0/1/2 | 1 / 1 / 1 |
-| external 2.4 GHz LNA | yes |
-| radio flag (boardflags bit 1) | no |
+| Field | SPROM | Deduced from trace |
+|---|---|---|
+| boardtype / subvendor | `0x0112` / `0x106b` | |
+| boardflags / boardflags2 / boardflags3 | `0x10401001` / `0x00000002` / `0x00000001` | |
+| txchain / rxchain | 7 / 7 | 7 / 7 |
+| femctrl / boardflags3 bits 0–2 | 2 / 1 | 2 / 1 |
+| epagain2g | 0 (external PA) | external PA |
+| pdgain2g | 16 | 9 (same 2.4 GHz bias entry, so the trace could not tell) |
+| rpcal2g | `0x137c` | `0x137c` |
+| rxgains2gelnagaina0/1/2 | 4 / 3 / 4 | 4 / 3 / 4 |
+| rxgains2gtrisoa0/1/2 | 7 / 6 / 7 | 7 / 6 / 7 |
+| rxgains2gtrelnabypa0/1/2 | 1 / 1 / 1 | 1 / 1 / 1 |
+| external 2.4 GHz LNA | boardflags bit 12 set (boardflags2 bit 12 clear) | yes |
+| radio flag (boardflags bit 1) | clear | clear |
+
+This confirms that the PHY's external-LNA bits are in *boardflags*, not
+*boardflags2*.
