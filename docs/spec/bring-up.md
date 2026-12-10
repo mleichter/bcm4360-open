@@ -76,28 +76,68 @@ Read the PHY version (`0x3e0` → `0xcb01`) and `radio[0x000]`/`radio[0x001]`
 (revision 4, ID `0x2069`). A first set of PHY register defaults is written
 here (`PHY[0x173e]`, `0x1720`, … and `PHY[0x408]`); details todo.
 
-## Phase 7: microcode and initial values (observed)
+## Phase 7: microcode upload and start (observed)
 
-D11 registers involved:
+D11 registers (names as in `b43`):
 
-| D11 offset | Register (ours) |
+| D11 offset | Register |
 |---|---|
-| `0x120` | MAC control |
-| `0x128` | MAC interrupt status |
+| `0x120` | MAC control (MACCTL) |
+| `0x128` | interrupt reason |
+| `0x12c` | interrupt mask |
 | `0x130` / `0x134` | template RAM address / data |
-| `0x160` / `0x164` / `0x166` | shared-memory control / data (low / high 16 bit) |
+| `0x160` | shared-memory control: `(routing << 16) \| offset` |
+| `0x164` / `0x166` | shared-memory data (low / high 16 bit) |
 
-1. Shared-memory control = `0x03000000` (microcode space, auto-increment).
-2. 10 850 32-bit writes to `0x164`: the microcode image for D11 revision 42
-   (43 400 bytes). See [firmware.md](firmware.md).
-3. Write `0xffffffff` to MAC interrupt status (clear all), MAC control =
-   `0x04020402`, then poll MAC interrupt status until bit 0 is set.
-4. Template RAM: zero-fill and three 18-word templates (at `0x700`, `0x200`,
-   `0x480`).
-5. Initial values: the 610 entries of the initial-values image as D11
-   register writes, later the 73 band-specific entries (confirmed, see
-   firmware.md). Shared-memory writes (batches of 36, 33 and 47 words) are
-   interleaved; their source is todo.
+Shared-memory routing values: `0` microcode, `1` shared, `2` scratch,
+`3` hardware, `4` receive address match table; plus `0x100` auto-increment
+on write and `0x200` auto-increment on read.
+
+MAC control bits used here: `0x00000002` PSM run, `0x00000004` PSM jump to 0,
+`0x00000400` IHR enabled, `0x00020000` infrastructure mode, `0x04000000`
+awake, `0x40000000` discard power-management queue.
+
+D11 wrapper I/O control bits (core flags): `0x0004` PHY clock enable,
+`0x0008` PHY reset, `0x0010` MAC-PHY clock control enable, `0x00c0` PHY
+bandwidth (`0x40` = 20 MHz), `0x0300` DAC mode, `0x2000` G-mode (2.4 GHz).
+
+### Sequence
+
+The proprietary driver resets the D11 core several times before the upload;
+the last pass before the upload is:
+
+1. Core enable: I/O control = `0x007`, reset control = 1, reset control = 0,
+   I/O control = `0x005`.
+2. I/O control = `0x105`, `0x101`, `0x105` (DAC mode 1; PHY clock off and on).
+3. MAC control = `0x04000400` (awake, IHR).
+4. Clock control/status `0x1e0` |= force HT.
+5. PHY reset pulse through I/O control: `0x14f` (clock, force gated clock,
+   PHY clock, PHY reset, 20 MHz, DAC 1), then `0x141`, then `0x145`.
+6. 16-bit write of `0` to D11 offset `0x3e6` (meaning todo); interrupt mask
+   = 0.
+7. I/O control = `0x2145` (adds G-mode).
+8. MAC control = `0x04000404` (awake, IHR, PSM jump to 0).
+9. Shared-memory control = `0x03000000` (microcode, auto-increment), then
+   the microcode image as 32-bit words to `0x164`.
+10. Interrupt reason = `0xffffffff`; MAC control = `0x04020402` (awake,
+    infrastructure, IHR, PSM run).
+11. Poll interrupt reason until bit 0 (MAC suspended) is set. Observed after
+    about 150 µs.
+
+Steps 1–8 take about 0.3 ms in total; consecutive writes are about 10 µs
+apart. The driver also writes ChipCommon and PMU registers in between
+(ChipCommon `0x130`–`0x14c`, `0x1c4`–`0x1dc`, `0x1e0`, PMU regulator control
+`0x658`/`0x65c`); whether these are required is todo.
+
+### After the start
+
+1. Zero the receive address match table: 128 words, routing 4.
+2. Read scratch word 9 (`0x5778` on this hardware; meaning todo).
+3. Template RAM: zero-fill and three 18-word templates at `0x700`, `0x200`,
+   `0x480`.
+4. Write the 610 initial-values entries, later the 73 band-specific entries
+   (see firmware.md). Shared-memory writes (batches of 36, 33 and 47 words)
+   are interleaved; their source is todo.
 
 ## Phase 8: MAC configuration and DMA (observed)
 

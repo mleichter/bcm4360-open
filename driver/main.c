@@ -11,20 +11,33 @@
  *  - active=1: additionally takes the D11 core through the wrapper enable
  *    sequence with the PHY clock flag, requests the HT clock, and reads the
  *    PHY version and the radio ID registers.
+ *  - ucode=1 (implies active): phase 7. Uploads the microcode from
+ *    /lib/firmware/bcm4360-open/ucode42.bin, starts the PSM and waits for
+ *    the "MAC suspended" handshake, then halts the PSM and puts the D11
+ *    core back into reset.
  *
- * Nothing here touches the radio's transmit path.
+ * Nothing here touches the radio's transmit path. Bus mastering stays off,
+ * so the microcode cannot reach host memory.
  */
 
 #include <linux/bcma/bcma.h>
 #include <linux/bcma/bcma_driver_chipcommon.h>
 #include <linux/bcma/bcma_regs.h>
 #include <linux/delay.h>
+#include <linux/firmware.h>
 #include <linux/module.h>
 #include <linux/pci.h>
 
 static bool active;
 module_param(active, bool, 0444);
 MODULE_PARM_DESC(active, "Enable the D11 core and read PHY/radio IDs (default: read-only)");
+
+static bool ucode;
+module_param(ucode, bool, 0444);
+MODULE_PARM_DESC(ucode, "Upload and start the D11 microcode, then stop it (implies active)");
+
+#define BCM4360_FW_UCODE	"bcm4360-open/ucode42.bin"
+#define BCM4360_UCODE_SIZE	43400
 
 #define BCM4360_ENUM_BASE	0x18000000	/* ChipCommon on the backplane */
 #define BCM4360_WIN_MASK	(~(u32)(BCMA_CORE_SIZE - 1))
@@ -59,8 +72,33 @@ MODULE_PARM_DESC(active, "Enable the D11 core and read PHY/radio IDs (default: r
 #define D11_RADIO_ADDR		0x03d8
 #define D11_RADIO_DATA		0x03da
 
-/* D11 wrapper I/O control core flag (spec: bring-up.md phase 5) */
+/* D11 wrapper I/O control core flags (spec: bring-up.md phases 5 and 7) */
 #define D11_IOCTL_PHY_CLK	0x0004
+#define D11_IOCTL_PHY_RESET	0x0008
+#define D11_IOCTL_BW_20MHZ	0x0040
+#define D11_IOCTL_DAC_1		0x0100
+#define D11_IOCTL_GMODE		0x2000
+
+/* D11 MAC registers (spec: bring-up.md phase 7) */
+#define D11_MACCTL		0x0120
+#define  MACCTL_PSM_RUN		0x00000002
+#define  MACCTL_PSM_JMP0	0x00000004
+#define  MACCTL_IHR_ENABLED	0x00000400
+#define  MACCTL_INFRA		0x00020000
+#define  MACCTL_AWAKE		0x04000000
+#define D11_IRQ_REASON		0x0128
+#define  IRQ_MAC_SUSPENDED	0x00000001
+#define D11_IRQ_MASK		0x012c
+#define D11_SHM_CONTROL		0x0160
+#define D11_SHM_DATA		0x0164
+#define D11_SHM_DATA_HI		0x0166
+#define  SHM_UCODE		0x0000
+#define  SHM_SCRATCH		0x0002
+#define  SHM_AUTOINC_W		0x0100
+#define  SHM_AUTOINC_R		0x0200
+#define D11_UNKNOWN_3E6		0x03e6
+
+#define BCM4360_PSM_TIMEOUT_US	20000
 
 #define BCM4360_HT_TIMEOUT_US	10000
 
@@ -294,6 +332,105 @@ static void bcm4360_report_d11(struct bcm4360_dev *dev, struct bcm4360_core *d11
 	dev_info(&dev->pdev->dev, "radio id %04x rev %u\n", radio_id, radio_rev);
 }
 
+/* --- phase 7: microcode --- */
+
+static void bcm4360_d11_ioctl(struct bcm4360_dev *dev, struct bcm4360_core *d11,
+			      u32 val)
+{
+	bcm4360_write32(dev, d11->wrap + BCMA_IOCTL, val);
+	bcm4360_read32(dev, d11->wrap + BCMA_IOCTL);
+	udelay(10);
+}
+
+static u32 bcm4360_shm_ctl(u16 routing, u16 offset)
+{
+	return ((u32)routing << 16) | offset;
+}
+
+static int bcm4360_ucode_test(struct bcm4360_dev *dev, struct bcm4360_core *d11)
+{
+	const u32 base = d11->base;
+	const struct firmware *fw;
+	const __le32 *words;
+	u32 reason = 0, scratch;
+	int err, t;
+	size_t i;
+
+	err = request_firmware(&fw, BCM4360_FW_UCODE, &dev->pdev->dev);
+	if (err) {
+		dev_err(&dev->pdev->dev, "%s missing; see tools/bcm4360-fwcutter.py\n",
+			BCM4360_FW_UCODE);
+		return err;
+	}
+	if (fw->size != BCM4360_UCODE_SIZE) {
+		dev_err(&dev->pdev->dev, "%s: size %zu, expected %u\n",
+			BCM4360_FW_UCODE, fw->size, BCM4360_UCODE_SIZE);
+		err = -EINVAL;
+		goto out;
+	}
+
+	/* steps 2-8 (core enable, step 1, already done) */
+	bcm4360_d11_ioctl(dev, d11, D11_IOCTL_DAC_1 | D11_IOCTL_PHY_CLK | BCMA_IOCTL_CLK);
+	bcm4360_d11_ioctl(dev, d11, D11_IOCTL_DAC_1 | BCMA_IOCTL_CLK);
+	bcm4360_d11_ioctl(dev, d11, D11_IOCTL_DAC_1 | D11_IOCTL_PHY_CLK | BCMA_IOCTL_CLK);
+	bcm4360_write32(dev, base + D11_MACCTL, MACCTL_AWAKE | MACCTL_IHR_ENABLED);
+	err = bcm4360_d11_force_ht(dev, d11);
+	if (err)
+		goto out;
+	bcm4360_d11_ioctl(dev, d11, D11_IOCTL_DAC_1 | D11_IOCTL_BW_20MHZ |
+			  D11_IOCTL_PHY_RESET | D11_IOCTL_PHY_CLK |
+			  BCMA_IOCTL_FGC | BCMA_IOCTL_CLK);
+	bcm4360_d11_ioctl(dev, d11, D11_IOCTL_DAC_1 | D11_IOCTL_BW_20MHZ | BCMA_IOCTL_CLK);
+	bcm4360_d11_ioctl(dev, d11, D11_IOCTL_DAC_1 | D11_IOCTL_BW_20MHZ |
+			  D11_IOCTL_PHY_CLK | BCMA_IOCTL_CLK);
+	bcm4360_write16(dev, base + D11_UNKNOWN_3E6, 0);
+	bcm4360_write32(dev, base + D11_IRQ_MASK, 0);
+	bcm4360_d11_ioctl(dev, d11, D11_IOCTL_GMODE | D11_IOCTL_DAC_1 |
+			  D11_IOCTL_BW_20MHZ | D11_IOCTL_PHY_CLK | BCMA_IOCTL_CLK);
+	bcm4360_write32(dev, base + D11_MACCTL,
+			MACCTL_AWAKE | MACCTL_IHR_ENABLED | MACCTL_PSM_JMP0);
+
+	/* step 9: upload */
+	bcm4360_write32(dev, base + D11_SHM_CONTROL,
+			bcm4360_shm_ctl(SHM_UCODE | SHM_AUTOINC_W | SHM_AUTOINC_R, 0));
+	words = (const __le32 *)fw->data;
+	for (i = 0; i < fw->size / 4; i++)
+		bcm4360_write32(dev, base + D11_SHM_DATA, le32_to_cpu(words[i]));
+
+	/* steps 10-11: start and wait for the handshake */
+	bcm4360_write32(dev, base + D11_IRQ_REASON, ~0U);
+	bcm4360_write32(dev, base + D11_MACCTL, MACCTL_AWAKE | MACCTL_INFRA |
+			MACCTL_IHR_ENABLED | MACCTL_PSM_RUN);
+	for (t = 0; t < BCM4360_PSM_TIMEOUT_US; t += 10) {
+		reason = bcm4360_read32(dev, base + D11_IRQ_REASON);
+		if (reason & IRQ_MAC_SUSPENDED)
+			break;
+		udelay(10);
+	}
+	if (!(reason & IRQ_MAC_SUSPENDED)) {
+		dev_err(&dev->pdev->dev, "microcode did not start (irq reason %08x, macctl %08x)\n",
+			reason, bcm4360_read32(dev, base + D11_MACCTL));
+		err = -ETIMEDOUT;
+	} else {
+		bcm4360_write32(dev, base + D11_SHM_CONTROL,
+				bcm4360_shm_ctl(SHM_SCRATCH, 9));
+		scratch = bcm4360_read16(dev, base + D11_SHM_DATA);
+		dev_info(&dev->pdev->dev,
+			 "microcode running: suspended after ~%d us, irq reason %08x, scratch[9] %04x\n",
+			 t, reason, scratch);
+	}
+
+	/* halt the PSM and put the core back into reset */
+	bcm4360_write32(dev, base + D11_MACCTL, MACCTL_AWAKE | MACCTL_IHR_ENABLED);
+	bcm4360_write32(dev, d11->wrap + BCMA_RESET_CTL, BCMA_RESET_CTL_RESET);
+	udelay(10);
+	bcm4360_write32(dev, d11->wrap + BCMA_IOCTL, 0);
+	dev_info(&dev->pdev->dev, "d11 core stopped and in reset\n");
+out:
+	release_firmware(fw);
+	return err;
+}
+
 /* --- probe --- */
 
 static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
@@ -354,6 +491,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	bcm4360_report_chipcommon(dev, cc);
 
 	/* phase 5/6 */
+	if (ucode)
+		active = true;
 	if (active) {
 		bcm4360_d11_enable(dev, d11);
 		if (bcm4360_d11_force_ht(dev, d11)) {
@@ -366,7 +505,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	else
 		dev_info(&pdev->dev, "d11 core is down; not touching its registers\n");
 
-	err = 0;
+	/* phase 7 */
+	err = ucode ? bcm4360_ucode_test(dev, d11) : 0;
 out:
 	pci_write_config_dword(pdev, BCMA_PCI_BAR0_WIN, dev->saved_win);
 	return err;
@@ -391,4 +531,5 @@ static struct pci_driver bcm4360_driver = {
 module_pci_driver(bcm4360_driver);
 
 MODULE_DESCRIPTION("Open driver for Broadcom BCM4360 802.11ac (hardware probe stage)");
+MODULE_FIRMWARE(BCM4360_FW_UCODE);
 MODULE_LICENSE("GPL");

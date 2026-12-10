@@ -1,14 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Hardware test: swap wl for bcm4360.ko, capture the kernel log, swap back.
-# Usage (as root): tools/hwtest.sh [active=0|1] [logdir]
+# Usage (as root): tools/hwtest.sh "<module parameters>" [logdir]
+#   e.g. tools/hwtest.sh "" ; tools/hwtest.sh "active=1" ; tools/hwtest.sh "ucode=1"
 # WLAN is offline for a few seconds. Reconnects with NetworkManager.
 set -u
-ACTIVE=${1:-0}
+PARAMS=${1:-}
 LOGDIR=${2:-.}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 KO=$HERE/driver/bcm4360.ko
-LOG=$LOGDIR/hwtest-$(date +%Y%m%d-%H%M%S)-active$ACTIVE.log
+LOG=$LOGDIR/hwtest-$(date +%Y%m%d-%H%M%S)-${PARAMS// /_}.log
 
 [[ $EUID -eq 0 ]] || { echo "run as root"; exit 1; }
 [[ -f $KO ]] || { echo "build first: make -C driver"; exit 1; }
@@ -30,5 +31,6 @@ START=$(date +%s)
 trap restore EXIT
 
 rmmod wl || exit 1
-insmod "$KO" active="$ACTIVE"
+# shellcheck disable=SC2086
+insmod "$KO" $PARAMS
 sleep 2
