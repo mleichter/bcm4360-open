@@ -6,8 +6,8 @@ Work in progress. Each file documents one hardware area.
 |---|---|---|
 | [chanspec.md](chanspec.md) | Channel specification word | draft |
 | [radio-2069-tuning.md](radio-2069-tuning.md) | Tuning the 2069 radio to a channel | draft, partial |
-| [register-access.md](register-access.md) | How PHY and radio registers are reached over MMIO | draft |
-| phy-init.md | AC-PHY initialisation sequence | todo |
+| [register-access.md](register-access.md) | PHY, radio and PHY-table access over MMIO | draft |
+| [phy-init.md](phy-init.md) | AC-PHY initialisation sequence | draft |
 
 Conventions: register numbers in hex. "PHY reg" means the AC-PHY register space,
 "radio reg" the 2069 radio register space; both are reached indirectly (see

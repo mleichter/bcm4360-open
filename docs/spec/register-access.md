@@ -53,3 +53,28 @@ resets the counter. Any register read also resets the counter.
 - before a radio write: dummy 32-bit read of offset `0x120`
 
 The limit value is still unknown; flushing after every write is a safe start.
+
+## PHY tables
+
+PHY tables are written through PHY registers:
+
+| PHY reg | Purpose |
+|---|---|
+| `0x00d` | table ID |
+| `0x00e` | start offset (entry index; advances automatically) |
+| `0x00f` | data, low 16 bits |
+| `0x010` | data, high 16 bits (32-bit entries) |
+| `0x011` | data port for entries wider than 32 bits |
+
+Write sequence: `PHY[0x00d]` = table ID, `PHY[0x00e]` = start offset, then per
+entry:
+
+| Entry width | Writes |
+|---|---|
+| 8 or 16 bit | `PHY[0x00f]` = value |
+| 32 bit | `PHY[0x010]` = bits 16–31, then `PHY[0x00f]` = bits 0–15 |
+| 48 bit | `PHY[0x011]` = word 0, then words 1 and 2 as plain 16-bit writes to the PHY data register (`0x3fe`), which still points at `0x011` |
+| 60/64 bit | like 48 bit with four 16-bit words, low word first (order of the first word assumed, to be confirmed) |
+
+The table ID and entry width come from the table definition; IDs used so far:
+table 3 (32-bit, one entry per core) during channel set.
