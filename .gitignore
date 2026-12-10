@@ -20,3 +20,4 @@ decomp/
 firmware/
 *.bin
 *.fw
+__pycache__/

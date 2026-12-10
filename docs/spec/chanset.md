@@ -116,8 +116,8 @@ change nothing.
 ### 5. Restore and PHY channel setup
 
 1. Restore bits 1 and 0 of `PHY[0x19e]` from *g* (bit 1 first).
-2. With the init flag: **init-only PHY settings** (section below), then
-   **analog filters and channel tables** (todo, step 5b).
+2. With the init flag: **init-only PHY settings**, then **analog filters
+   and channel tables** (sections below).
 3. If band changed: **band-dependent settings** (todo).
 4. If bandwidth changed: **bandwidth-dependent settings** (todo).
 5. Channel-dependent PHY setup from the tuning record (todo).
@@ -203,9 +203,93 @@ the MacBookPro11,1):
 Observed: `PHY[0x550]` `0x022c` → `0x0ffd`, `PHY[0x551]` `0x0011` → `0x00ff`,
 `PHY[0x558]` = `0xb8d8`, `PHY[0x559]` = `0x0005`.
 
+## Analog filters and channel tables (step 5.2, second part)
+
+Uses the RC calibration results of phase 9d ([bring-up.md](bring-up.md)):
+*bw* = pass 0 result (observed 164; default `0x80` if the calibration did
+not run) and *cap* = pass 2 result (observed 15; default `0x0c`).
+
+The constant tables are not part of this specification. They come from
+`acphy-chanset-rev0.bin`, extracted from the user's own copy of the
+proprietary driver. That file has the same format as the initial table set
+([phy-tables.md](phy-tables.md)); its records are numbered **C0**–**C8**
+below. A record is written with the table-write protocol: its table ID,
+width and start offset, then all its entries.
+
+1. Save *g2* = `PHY[0x19e]`; set bit 1.
+2. **Front-end control** (below).
+3. **TX filter**: for each core *c* and *i* = 0…8: *lo* = table 7 entry
+   `0x142 + 0x10·c + i`, *hi* = entry `0x362 + 0x10·c + i`. Read both
+   (16-bit reads), form *v* = *hi* << 16 | *lo*, set bits 9–16 of *v* to
+   *bw* and bits 17–24 to *bw*, write *lo* = bits 0–15 back first, then
+   *hi* = bits 16–24.
+4. **DAC buffer**: for each core *c* with base *t* = `0x3f0`, `0x060`,
+   `0x0d0` (cores 0, 1, 2), for each pair (offset, shift) in this order:
+   (`0xb`, 0), (`0xb`, 6), (`0xc`, 0), (`0xc`, 6), (`0xe`, 0), (`0xe`, 6),
+   (`0xf`, 0), (`0xf`, 6), (`0xa`, 0): read table 7 entry *t* + offset as *v*;
+   *f* = ((*v* >> shift) `& 0x20`) `|` *cap*; write back
+   (*v* `& 0xfc0`) `|` *f* for shift 0, or (*v* `& 0x3f`) `|` *f* << 6 for
+   shift 6.
+5. **RX filter**: *x* = *bw* × `0xdd` >> 8 for mode 0 and *bw* × `0xd7` >> 8
+   for modes 1 and 2 (phyrev < 2; phyrev ≥ 2: *x* = *bw* for all). For each
+   mode, then each core *c*:
+
+   | Mode | *lo* entry | *hi* entry |
+   |---|---|---|
+   | 0 | `0x140 + 0x10·c` | `0x360 + 0x10·c` |
+   | 1 | `0x141 + 0x10·c` | `0x361 + 0x10·c` |
+   | 2 | `0x441 + 2·c` | `0x440 + 2·c` |
+
+   Read both, *v* = *hi* << 16 | *lo*; bits 6–13 = *x*, bits 17–24 = *bw*;
+   write *lo*, then *hi* (bits 16–24).
+
+   Steps 3, 4 and each of the three modes of step 5 are separate
+   sub-steps that each save `PHY[0x19e]`, set its bit 1 and restore it
+   afterwards (no effect here, bit 1 is already set).
+6. Write records C1–C6 (table 7).
+7. phyrev 2, 5, 6 differ (todo). phyrev 0/1: write record C7.
+8. Table 7 entries `0x3c6`, `0x3c7`, `0x3d6`, `0x3d7`, `0x3e6`, `0x3e7` =
+   `0x0020` (one 16-bit write each).
+9. If a board flag (todo: which; clear on the MacBookPro11,1) is set:
+   2.4 GHz writes table 7 entry `0x080` = `0x0078`; 5 GHz uses another flag.
+10. phyrev < 2: write record C8.
+11. Restore bit 1 of `PHY[0x19e]` from *g2*.
+
+Observed on channel 1 (first entry each): table 7 `0x142` `0x00db`/`0x0101`
+→ `0x48db`/`0x0149`; `0x06b` → `0x0b2f`, then `0x0bef`; `0x441`/`0x440` →
+`0x2252`/`0x0148`.
+
+### Front-end control
+
+Selected by two board settings: *femctrl* (SPROM/NVRAM variable) and the
+low three bits of *boardflags3*, here called *sub*. The MacBookPro11,1 uses
+**femctrl 2, sub 1** (deduced from the trace; SPROM parsing is todo). Only
+that combination is specified:
+
+1. Write table `0x0a`, 8-bit entries, 32 entries at offset `0x00`: all 0
+   except entries 2, 6, 18, 22 = 4, entry 9 = 1, entry 25 = 2.
+2. Write record C0 (table `0x0a`, offset `0x20`).
+3. Write the 32 entries of step 1 again, at offset `0x40`.
+4. Set bit 8 of `PHY[0x40a]`; `PHY[0x414]` = `0x0555`.
+5. ChipCommon chip control (`0x028`): set bit 3.
+6. `PHY[0x418]` bits 2–5 = 4 (*sub* = 0: 0).
+7. phyrev ≠ 0: set bit 9 of `PHY[0x40a]`.
+8. ChipCommon GPIOs 5 and 7 (mask `0x00a0`): output value 0 (`0x064`),
+   output enable 1 (`0x068`), control 0 (`0x06c`), each read-modify-write.
+   (*sub* = 0 also does the same with GPIO 4 as output 0, enable 1,
+   control 0.)
+9. If bit 0 of *boardflags2* is set (set on the MacBookPro11,1), phyrev 1:
+   ChipCommon chip control bit 24 set (phyrev 0: bit 2).
+
+Observed: `PHY[0x40a]` `0x0290` → `0x0390`, `PHY[0x418]` stays `0x0010`,
+chip control `0x0` → `0x8` → `0x01000008`, GPIO output enable stays
+`0xa7`.
+
 ## Open points
 
-- Steps 5.2b–5.6 (analog filters, band and bandwidth settings, channel PHY
-  setup, TX power, RX gain error).
+- SPROM fields *femctrl*, *boardflags2*, *boardflags3* and the ACI board
+  flag; the values above are those of the MacBookPro11,1.
+- Steps 5.3–5.6 (band and bandwidth settings, channel PHY setup, TX power,
+  RX gain error).
 - MAC bandwidth programming on a bandwidth change.
 - Reset CCA variant for phyrev 2, 5, 6.

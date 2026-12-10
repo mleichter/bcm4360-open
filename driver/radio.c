@@ -200,6 +200,8 @@ static int bcm4360_rccal(struct bcm4360_dev *dev)
 	int pass, i, err, ret = 0;
 	u16 v;
 
+	dev->rc_bw = 0x80;	/* defaults if a pass fails (chanset.md) */
+	dev->rc_cap = 0x0c;
 	radio_set(dev, 0x8ea, 0x0080);
 	bcm4360_radio_mod(dev, 0x8ed, 0x0600, 0x0400);
 
@@ -233,9 +235,10 @@ static int bcm4360_rccal(struct bcm4360_dev *dev)
 			u16 lo = bcm4360_radio_read(dev, 0x414);
 			u16 hi = bcm4360_radio_read(dev, 0x415);
 
+			dev->rc_bw = ((u32)(u16)(hi - lo) * RCCAL_R4_SCALE >> 8) & 0xff;
 			dev_info(&dev->pdev->dev,
 				 "rc cal pass 0: %04x..%04x -> %u (trace: 164)\n",
-				 lo, hi, ((u32)(u16)(hi - lo) * RCCAL_R4_SCALE >> 8) & 0xff);
+				 lo, hi, dev->rc_bw);
 		} else if (pass == 1) {
 			u16 r = bcm4360_radio_read(dev, 0x416) & 0x1f;
 
@@ -245,8 +248,9 @@ static int bcm4360_rccal(struct bcm4360_dev *dev)
 			}
 			dev_info(&dev->pdev->dev, "rc cal pass 1: %u (trace: 10)\n", r);
 		} else {
+			dev->rc_cap = (bcm4360_radio_read(dev, 0x416) >> 5) & 0x1f;
 			dev_info(&dev->pdev->dev, "rc cal pass 2: %u (trace: 15)\n",
-				 (bcm4360_radio_read(dev, 0x416) >> 5) & 0x1f);
+				 dev->rc_cap);
 		}
 		if (pass == 2) {
 			for (i = 0; i < BCM4360_RF_CORES; i++)

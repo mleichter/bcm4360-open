@@ -18,6 +18,7 @@
 #define BCM4360_FW_BSINITVALS	"bcm4360-open/bsinitvals42.bin"
 #define BCM4360_FW_PHYTABLES	"bcm4360-open/acphy-tables-rev0.bin"
 #define BCM4360_FW_TUNING	"bcm4360-open/chan-tuning-2069r4.bin"
+#define BCM4360_FW_CHANSET	"bcm4360-open/acphy-chanset-rev0.bin"
 #define BCM4360_UCODE_SIZE	43400
 
 /* --- backplane and enumeration ROM (spec: bring-up.md phases 1-3) --- */
@@ -178,6 +179,8 @@ struct bcm4360_dev {
 	struct bcm4360_ring tx[BCM4360_TX_RINGS];
 	struct bcm4360_ring rx;
 
+	u8 rc_bw;		/* RC calibration pass 0 (bring-up.md 9d) */
+	u8 rc_cap;		/* RC calibration pass 2 */
 	u16 chanspec;		/* current channel (chanspec.md) */
 	unsigned int crs_hold;	/* carrier-search hold count (chanset.md) */
 };
@@ -240,8 +243,15 @@ void bcm4360_radio_mod(struct bcm4360_dev *dev, u16 reg, u16 mask, u16 val);
 int bcm4360_radio_up(struct bcm4360_dev *dev);
 void bcm4360_radio_down(struct bcm4360_dev *dev);
 
-/* phy.c: PHY initialisation */
+/* phy.c: PHY initialisation, PHY tables */
+struct firmware;
+struct acpt_rec;
 int bcm4360_phy_init_early(struct bcm4360_dev *dev);
+int bcm4360_acpt_index(const struct firmware *fw, const struct acpt_rec **recs,
+		       u32 max, u32 *n);
+void bcm4360_phy_table_write_rec(struct bcm4360_dev *dev, const struct acpt_rec *r);
+u16 bcm4360_phy_table_read16(struct bcm4360_dev *dev, u16 id, u16 off);
+void bcm4360_phy_table_write16(struct bcm4360_dev *dev, u16 id, u16 off, u16 val);
 
 /* chanset.c: channel set (chanset.md) */
 #define BCM4360_CS_2G_20(ch)	(0x1000 | (ch))

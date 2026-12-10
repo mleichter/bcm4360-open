@@ -82,7 +82,7 @@ static int acpt_check(struct bcm4360_dev *dev, const struct firmware *fw, u32 *n
 	return 0;
 }
 
-static void phy_table_write(struct bcm4360_dev *dev, const struct acpt_rec *r)
+void bcm4360_phy_table_write_rec(struct bcm4360_dev *dev, const struct acpt_rec *r)
 {
 	u32 i, n = le32_to_cpu(r->count);
 
@@ -97,11 +97,33 @@ static void phy_table_write(struct bcm4360_dev *dev, const struct acpt_rec *r)
 	}
 }
 
-static u16 phy_table_read16(struct bcm4360_dev *dev, u16 id, u16 off)
+u16 bcm4360_phy_table_read16(struct bcm4360_dev *dev, u16 id, u16 off)
 {
 	bcm4360_phy_write(dev, PHY_TBL_ID, id);
 	bcm4360_phy_write(dev, PHY_TBL_OFF, off);
 	return bcm4360_phy_read(dev, PHY_TBL_LO);
+}
+
+void bcm4360_phy_table_write16(struct bcm4360_dev *dev, u16 id, u16 off, u16 val)
+{
+	bcm4360_phy_write(dev, PHY_TBL_ID, id);
+	bcm4360_phy_write(dev, PHY_TBL_OFF, off);
+	bcm4360_phy_write(dev, PHY_TBL_LO, val);
+}
+
+/* Validate a table-set file and list its records (at most max). */
+int bcm4360_acpt_index(const struct firmware *fw, const struct acpt_rec **recs,
+		       u32 max, u32 *n)
+{
+	size_t pos = sizeof(struct acpt_hdr);
+	u32 i;
+	int err = acpt_check(NULL, fw, n);
+
+	if (err || *n > max)
+		return -EINVAL;
+	for (i = 0; i < *n; i++)
+		recs[i] = acpt_next(fw, &pos);
+	return 0;
 }
 
 /*
@@ -131,7 +153,7 @@ static void phy_tables_verify(struct bcm4360_dev *dev, const struct firmware *fw
 			continue;	/* 32-bit, or overwritten by a later record */
 		ntbl++;
 		for (j = 0; j < le32_to_cpu(r->count); j++) {
-			u16 got = phy_table_read16(dev, id, le32_to_cpu(r->offset) + j);
+			u16 got = bcm4360_phy_table_read16(dev, id, le32_to_cpu(r->offset) + j);
 
 			checked++;
 			if (got != (u16)acpt_entry(r, j)) {
@@ -169,7 +191,7 @@ static int bcm4360_phy_load_tables(struct bcm4360_dev *dev)
 	gate = bcm4360_phy_read(dev, PHY_TBL_INIT_GATE) & 0x0002;
 	bcm4360_phy_mod(dev, PHY_TBL_INIT_GATE, 0x0002, 0x0002);
 	for (i = 0; i < n; i++)
-		phy_table_write(dev, acpt_next(fw, &pos));
+		bcm4360_phy_table_write_rec(dev, acpt_next(fw, &pos));
 	bcm4360_phy_mod(dev, PHY_TBL_INIT_GATE, 0x0002, gate);
 	dev_info(&dev->pdev->dev, "%s: %u tables written\n", BCM4360_FW_PHYTABLES, n);
 

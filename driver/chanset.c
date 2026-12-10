@@ -232,6 +232,141 @@ static void init_only_settings(struct bcm4360_dev *dev, u8 phyrev)
 	bcm4360_phy_write(dev, 0x358, 0xc07f);
 }
 
+/* --- chanset.md "Analog filters and channel tables" --- */
+
+#define CS_RECS		9	/* records C0-C8 of acphy-chanset-rev0.bin */
+#define TBL_FEM		0x0a
+#define TBL_AFE		0x07
+#define CC_CHIPCTL	0x028
+#define CC_GPIOOUT	0x064
+#define CC_GPIOOUTEN	0x068
+#define CC_GPIOCTL	0x06c
+
+static void cc_mod(struct bcm4360_dev *dev, u16 reg, u32 mask, u32 val)
+{
+	u32 a = dev->cc->base + reg;
+
+	bcm4360_write32(dev, a, (bcm4360_read32(dev, a) & ~mask) | (val & mask));
+	bcm4360_read32(dev, a);
+}
+
+static void fem_map(struct bcm4360_dev *dev, u16 off)
+{
+	static const u8 map[32] = { [2] = 4, [6] = 4, [9] = 1, [18] = 4,
+				    [22] = 4, [25] = 2 };
+	int i;
+
+	bcm4360_phy_write(dev, 0x00d, TBL_FEM);
+	bcm4360_phy_write(dev, 0x00e, off);
+	for (i = 0; i < ARRAY_SIZE(map); i++)
+		bcm4360_phy_write(dev, 0x00f, map[i]);
+}
+
+/* front-end control, femctrl 2 / sub 1 (MacBookPro11,1) */
+static void fem_setup(struct bcm4360_dev *dev, const struct acpt_rec **c, u8 phyrev)
+{
+	fem_map(dev, 0x00);
+	bcm4360_phy_table_write_rec(dev, c[0]);
+	fem_map(dev, 0x40);
+	phy_set(dev, 0x40a, 0x0100);
+	bcm4360_phy_write(dev, 0x414, 0x0555);
+	cc_mod(dev, CC_CHIPCTL, 0x8, 0x8);
+	bcm4360_phy_mod(dev, 0x418, 0x003c, 4 << 2);
+	if (phyrev != 0)
+		phy_set(dev, 0x40a, 0x0200);
+	cc_mod(dev, CC_GPIOOUT, 0xa0, 0);
+	cc_mod(dev, CC_GPIOOUTEN, 0xa0, 0xa0);
+	cc_mod(dev, CC_GPIOCTL, 0xa0, 0);
+	/* boardflags2 bit 0 (set on this board) */
+	cc_mod(dev, CC_CHIPCTL, phyrev ? BIT(24) : BIT(2), phyrev ? BIT(24) : BIT(2));
+}
+
+static u32 afe_read32(struct bcm4360_dev *dev, u16 lo, u16 hi)
+{
+	return (u32)bcm4360_phy_table_read16(dev, TBL_AFE, hi) << 16 |
+	       bcm4360_phy_table_read16(dev, TBL_AFE, lo);
+}
+
+static void afe_write32(struct bcm4360_dev *dev, u16 lo, u16 hi, u32 v)
+{
+	bcm4360_phy_table_write16(dev, TBL_AFE, lo, v & 0xffff);
+	bcm4360_phy_table_write16(dev, TBL_AFE, hi, (v >> 16) & 0x1ff);
+}
+
+static void afe_field(u32 *v, int shift, u32 val)
+{
+	*v = (*v & ~(0xffU << shift)) | (val & 0xff) << shift;
+}
+
+static void analog_filters(struct bcm4360_dev *dev, const struct acpt_rec **c,
+			   u8 phyrev)
+{
+	static const u16 dac_base[BCM4360_RF_CORES] = { 0x3f0, 0x060, 0x0d0 };
+	static const u8 dac_off[9] = { 0xb, 0xb, 0xc, 0xc, 0xe, 0xe, 0xf, 0xf, 0xa };
+	static const u8 dac_shift[9] = { 0, 6, 0, 6, 0, 6, 0, 6, 0 };
+	u8 bw = dev->rc_bw, x0, x12;
+	u16 g2, lo, hi;
+	u32 v;
+	int core, i, mode;
+
+	g2 = bcm4360_phy_read(dev, 0x19e);
+	phy_set(dev, 0x19e, 0x0002);
+
+	fem_setup(dev, c, phyrev);
+
+	/* TX filter */
+	for (core = 0; core < BCM4360_RF_CORES; core++)
+		for (i = 0; i < 9; i++) {
+			lo = 0x142 + 0x10 * core + i;
+			hi = 0x362 + 0x10 * core + i;
+			v = afe_read32(dev, lo, hi);
+			afe_field(&v, 9, bw);
+			afe_field(&v, 17, bw);
+			afe_write32(dev, lo, hi, v);
+		}
+
+	/* DAC buffer */
+	for (core = 0; core < BCM4360_RF_CORES; core++)
+		for (i = 0; i < ARRAY_SIZE(dac_off); i++) {
+			u16 e = dac_base[core] + dac_off[i];
+			u16 d = bcm4360_phy_table_read16(dev, TBL_AFE, e);
+			u16 f = ((d >> dac_shift[i]) & 0x20) | (dev->rc_cap & 0x1f);
+
+			d = dac_shift[i] ? (d & 0x3f) | f << 6 : (d & 0xfc0) | f;
+			bcm4360_phy_table_write16(dev, TBL_AFE, e, d);
+		}
+
+	/* RX filter */
+	x0 = phyrev < 2 ? bw * 0xdd >> 8 : bw;
+	x12 = phyrev < 2 ? bw * 0xd7 >> 8 : bw;
+	for (mode = 0; mode < 3; mode++)
+		for (core = 0; core < BCM4360_RF_CORES; core++) {
+			if (mode < 2) {
+				lo = 0x140 + mode + 0x10 * core;
+				hi = 0x360 + mode + 0x10 * core;
+			} else {
+				lo = 0x441 + 2 * core;
+				hi = 0x440 + 2 * core;
+			}
+			v = afe_read32(dev, lo, hi);
+			afe_field(&v, 6, mode ? x12 : x0);
+			afe_field(&v, 17, bw);
+			afe_write32(dev, lo, hi, v);
+		}
+
+	for (i = 1; i <= 7; i++)
+		bcm4360_phy_table_write_rec(dev, c[i]);
+	for (i = 0; i < 3; i++) {
+		bcm4360_phy_table_write16(dev, TBL_AFE, 0x3c6 + 0x10 * i, 0x0020);
+		bcm4360_phy_table_write16(dev, TBL_AFE, 0x3c7 + 0x10 * i, 0x0020);
+	}
+	/* board flag for table 7 entry 0x080: clear on this board */
+	if (phyrev < 2)
+		bcm4360_phy_table_write_rec(dev, c[8]);
+
+	bcm4360_phy_mod(dev, 0x19e, 0x0002, g2);
+}
+
 static const u8 *find_record(const struct firmware *fw, u8 ch)
 {
 	size_t i;
@@ -247,8 +382,10 @@ static const u8 *find_record(const struct firmware *fw, u8 ch)
 
 int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 {
-	const struct firmware *fw;
+	const struct firmware *fw, *cfw = NULL;
+	const struct acpt_rec *crec[CS_RECS];
 	const u8 *rec;
+	u32 ncrec;
 	u8 phyrev = d11_read16(dev, D11_PHY_VERSION) & 0xff;
 	u8 rrev = bcm4360_radio_read(dev, 0x000);
 	u8 ch = cs & 0xff;
@@ -271,6 +408,18 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		dev_err(&dev->pdev->dev, "no tuning record for channel %u\n", ch);
 		err = -EINVAL;
 		goto out;
+	}
+
+	if (init) {
+		err = request_firmware(&cfw, BCM4360_FW_CHANSET, &dev->pdev->dev);
+		if (!err && (bcm4360_acpt_index(cfw, crec, CS_RECS, &ncrec) ||
+			     ncrec != CS_RECS))
+			err = -EINVAL;
+		if (err) {
+			dev_err(&dev->pdev->dev, "%s missing or malformed; see tools/bcm4360-fwcutter.py\n",
+				BCM4360_FW_CHANSET);
+			goto out;
+		}
 	}
 
 	/* 2. bookkeeping */
@@ -301,9 +450,11 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 	/* 5. restore, PHY channel setup */
 	bcm4360_phy_mod(dev, 0x19e, 0x0002, g);
 	bcm4360_phy_mod(dev, 0x19e, 0x0001, g);
-	if (init)
+	if (init) {
 		init_only_settings(dev, phyrev);
-	/* todo: chanset.md steps 5.2b-5.6 */
+		analog_filters(dev, crec, phyrev);
+	}
+	/* todo: chanset.md steps 5.3-5.6 */
 
 	/* 6. release */
 	crs_release(dev);
@@ -314,7 +465,16 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		 bcm4360_radio_read(dev, 0x723), bcm4360_radio_read(dev, 0x645),
 		 bcm4360_phy_read(dev, 0x140), bcm4360_phy_read(dev, 0x339),
 		 bcm4360_phy_read(dev, 0x550), bcm4360_phy_read(dev, 0x558));
+	if (init)
+		dev_info(&dev->pdev->dev,
+			 "afe (trace): tbl7[0x142/0x362] %04x/%04x (48db/0149) [0x06b] %04x (0bef) [0x441/0x440] %04x/%04x (2252/0148)\n",
+			 bcm4360_phy_table_read16(dev, TBL_AFE, 0x142),
+			 bcm4360_phy_table_read16(dev, TBL_AFE, 0x362),
+			 bcm4360_phy_table_read16(dev, TBL_AFE, 0x06b),
+			 bcm4360_phy_table_read16(dev, TBL_AFE, 0x441),
+			 bcm4360_phy_table_read16(dev, TBL_AFE, 0x440));
 out:
+	release_firmware(cfw);
 	release_firmware(fw);
 	return err;
 }

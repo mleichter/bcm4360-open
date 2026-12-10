@@ -53,9 +53,12 @@ shared-memory control/data registers) and fills the template RAM.
 `tools/bcm4360-fwcutter.py` reads the images from `wlc_hybrid.o_shipped`
 (broadcom-wl 6.30.223.271) or an uncompressed `wl.ko` built from it, verifies
 their SHA-256 checksums and writes `ucode42.bin`, `initvals42.bin`,
-`bsinitvals42.bin`, `chan-tuning-2069r4.bin` and `acphy-tables-rev0.bin`
-(the last one assembled from the driver's table list, format in
-[phy-tables.md](phy-tables.md)):
+`bsinitvals42.bin`, `chan-tuning-2069r4.bin`, `acphy-tables-rev0.bin`
+(assembled from the driver's table list, format in
+[phy-tables.md](phy-tables.md)) and `acphy-chanset-rev0.bin` (constant
+table writes of the channel set, same format, records listed in
+[chanset.md](chanset.md); partly unnamed static data, located by section
+offset and pinned by the checksum):
 
 ```sh
 tools/bcm4360-fwcutter.py -o firmware

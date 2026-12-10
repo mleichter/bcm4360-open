@@ -75,3 +75,23 @@ that widths are 8/16/32 and that table IDs fit in 16 bits.
 Order: channels 184–216 (4.9 GHz, 13 records), 34–165 (5 GHz, 50 records),
 1–14 (2.4 GHz, 14 records). **Verified:** the record for channel 1 matches
 all 50 radio writes of the traced channel set.
+
+## Channel-set constants `acphy-chanset-rev0.bin`
+
+Same format as the initial table set, 9 records (C0–C8), written at the
+points listed in [chanset.md](chanset.md#analog-filters-and-channel-tables-step-52-second-part):
+
+| Record | Table | Width | Offset | Entries |
+|---|---|---|---|---|
+| C0 | `0x0a` | 8 | `0x020` | 32 |
+| C1 | `0x07` | 16 | `0x020` | 16 |
+| C2 | `0x07` | 16 | `0x090` | 16 |
+| C3 | `0x07` | 16 | `0x121` | 2 |
+| C4 | `0x07` | 16 | `0x131` | 2 |
+| C5 | `0x07` | 16 | `0x124` | 2 |
+| C6 | `0x07` | 16 | `0x137` | 2 |
+| C7 | `0x07` | 16 | `0x000` | 16 |
+| C8 | `0x10` | 32 | `0x4c4` | 243 |
+
+**Verified:** all nine records match the traced writes of the channel set.
+C0 is the front-end control map for femctrl 2, sub 1 (MacBookPro11,1).

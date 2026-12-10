@@ -52,6 +52,26 @@ TABLE_SETS = {
 TABLE_MAGIC = 0x54504341	# "ACPT", little-endian
 TABLE_ENTRY = 24		# u64 data pointer, u32 count, id, offset, width
 
+# Constant PHY table writes of the channel set (docs/spec/chanset.md), in the
+# order the driver uses them. Source: (symbol, byte offset) or
+# (section name, byte offset) for unnamed static data of this driver build;
+# the digest below pins the build.
+# file -> (sha256, [(source, table id, width, start offset, entries)])
+CHANSET_SETS = {
+    "acphy-chanset-rev0.bin": (
+        "07ac22a89736900cc3b6ea6e7aed0552483e2eb0514955ada3d0184a6a7b05c8", [
+        ((".rodata", 0x2ccba0), 0x0a, 8, 0x020, 32),	# FEM control, femctrl 2/1
+        ((".data", 0xd9f70), 0x07, 16, 0x020, 16),
+        ((".data", 0xd9f90), 0x07, 16, 0x090, 16),
+        ((".data", 0xd9fb0), 0x07, 16, 0x121, 2),
+        ((".data", 0xd9fb0), 0x07, 16, 0x131, 2),
+        ((".data", 0xd9fb4), 0x07, 16, 0x124, 2),
+        ((".data", 0xd9fb4), 0x07, 16, 0x137, 2),
+        ((".data", 0xda000), 0x07, 16, 0x000, 16),	# phyrev 0/1
+        (("acphy_txv_for_spexp", 0), 0x10, 32, 0x4c4, 243),
+    ]),
+}
+
 SHT_SYMTAB = 2
 SHT_RELA = 4
 SHT_NOBITS = 8
@@ -67,13 +87,17 @@ def read_sections(elf):
     if elf[4] != 2 or elf[5] != 1:
         raise ElfError("only 64-bit little-endian ELF is supported")
     shoff, = struct.unpack_from("<Q", elf, 0x28)
-    shentsize, shnum = struct.unpack_from("<HH", elf, 0x3a)
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", elf, 0x3a)
     sections = []
     for i in range(shnum):
         (name, stype, flags, addr, offset, size, link, info, align,
          entsize) = struct.unpack_from("<IIQQQQIIQQ", elf, shoff + i * shentsize)
         sections.append(dict(type=stype, offset=offset, size=size, link=link,
-                             info=info, entsize=entsize))
+                             info=info, entsize=entsize, name_off=name))
+    strs = sections[shstrndx]["offset"]
+    for sec in sections:
+        start = strs + sec["name_off"]
+        sec["name"] = elf[start:elf.index(b"\0", start)].decode("ascii", "replace")
     return sections
 
 
@@ -159,6 +183,33 @@ def build_table_set(elf, sections, syms, list_name, count_name):
     return b"".join(out)
 
 
+def build_chanset_set(elf, sections, syms, records):
+    """Assemble listed constant table writes into one file (table-set format)."""
+    by_name = {sy[0]: sy for sy in syms}
+    out = [struct.pack("<II", TABLE_MAGIC, len(records))]
+    for (src, off), tid, width, toff, n in records:
+        nbytes = n * width // 8
+        if src in by_name:
+            _, shndx, value, size = by_name[src]
+            if off + nbytes > size:
+                raise ElfError(f"{src}: {nbytes} bytes at {off:#x} exceed the symbol")
+            start = value + off
+        else:
+            idx = [i for i, sec in enumerate(sections) if sec["name"] == src]
+            if len(idx) != 1:
+                raise ElfError(f"section or symbol {src} not found")
+            shndx, start = idx[0], off
+        sec = sections[shndx]
+        if sec["type"] == SHT_NOBITS or start + nbytes > sec["size"]:
+            raise ElfError(f"{src}+{off:#x}: no data in file")
+        if relocations_overlap(elf, sections, shndx, start, start + nbytes):
+            raise ElfError(f"{src}+{off:#x}: data is patched by relocations")
+        data = elf[sec["offset"] + start:sec["offset"] + start + nbytes]
+        out.append(struct.pack("<HHII", tid, width, toff, n) + data +
+                   bytes(-nbytes % 4))
+    return b"".join(out)
+
+
 def relocations_overlap(elf, sections, shndx, start, end):
     """True if a relocation patches bytes inside [start, end) of section shndx."""
     for sec in sections:
@@ -196,6 +247,10 @@ def extract(path):
     for (list_name, count_name), (outname, digest) in TABLE_SETS.items():
         data = build_table_set(elf, sections, syms, list_name, count_name)
         check_digest(list_name, data, digest)
+        images[outname] = data
+    for outname, (digest, records) in CHANSET_SETS.items():
+        data = build_chanset_set(elf, sections, syms, records)
+        check_digest(outname, data, digest)
         images[outname] = data
     return images
 
