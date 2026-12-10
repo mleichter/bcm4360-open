@@ -458,6 +458,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (err)
 		return pcibios_err_to_errno(err);
 	dev->cur_win = ~0U;
+	if (ucode)
+		active = true;
 
 	/* phase 1 */
 	chipid = bcm4360_read32(dev, BCM4360_ENUM_BASE + BCMA_CC_ID);
@@ -491,8 +493,6 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	bcm4360_report_chipcommon(dev, cc);
 
 	/* phase 5/6 */
-	if (ucode)
-		active = true;
 	if (active) {
 		bcm4360_d11_enable(dev, d11);
 		if (bcm4360_d11_force_ht(dev, d11)) {

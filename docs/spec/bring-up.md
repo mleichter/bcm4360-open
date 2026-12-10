@@ -127,7 +127,9 @@ the last pass before the upload is:
 Steps 1–8 take about 0.3 ms in total; consecutive writes are about 10 µs
 apart. The driver also writes ChipCommon and PMU registers in between
 (ChipCommon `0x130`–`0x14c`, `0x1c4`–`0x1dc`, `0x1e0`, PMU regulator control
-`0x658`/`0x65c`); whether these are required is todo.
+`0x658`/`0x65c`). They are not required for the microcode to start (tested
+with the open driver, see hardware.md); whether later phases need them is
+todo.
 
 ### After the start
 

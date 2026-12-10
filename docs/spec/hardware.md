@@ -76,3 +76,9 @@ hardware:
   I/O status `0x100c`, reset control `0x0`; D11 clock control/status
   `0x030b0042` after the force-HT request (HT available, backplane on HT);
 - PHY version `0xcb01` and radio ID `0x2069` revision 4 (phase 6).
+- the microcode upload and start (phase 7, steps 1–11): the PSM reported
+  "MAC suspended" about 120 µs after the start (proprietary driver: about
+  150 µs). The ChipCommon/PMU writes the proprietary driver interleaves were
+  **not** needed for this. Scratch word 9 read `0x005f` right after the start
+  (proprietary driver: `0x5778`, read later, after clearing the receive
+  address match table).
