@@ -24,14 +24,21 @@ Read through the core window right after load:
 |---|---|
 | ChipCommon chip ID register | `0x15034360`: chip `0x4360`, chip revision 3 |
 
-Cores from the enumeration ROM (core ID, revision):
+Cores from the enumeration ROM, as listed by the open driver's probe
+(manufacturer `0x4bf` = Broadcom, `0x43b` = ARM):
 
-| Core | ID | Revision |
-|---|---|---|
-| ChipCommon | `0x800` | 43 |
-| 802.11 MAC (D11) | `0x812` | 42 |
-| ARM Cortex-R4 | `0x83e` | 2 |
-| PCIe Gen2 | `0x83c` | 1 |
+| Core | Manuf | ID | Rev | Registers | Wrapper |
+|---|---|---|---|---|---|
+| ChipCommon | `0x4bf` | `0x800` | 43 | `0x18000000` | `0x18100000` |
+| 802.11 MAC (D11) | `0x4bf` | `0x812` | 42 | `0x18001000` | `0x18101000` |
+| ARM Cortex-R4 | `0x4bf` | `0x83e` | 2 | `0x18002000` | `0x18102000` |
+| PCIe Gen2 | `0x4bf` | `0x83c` | 1 | `0x18003000` | `0x18103000` |
+| unknown | `0x4bf` | `0x81a` | 17 | `0x18004000` | `0x18104000` |
+| bus infrastructure | `0x43b` | `0x135`, `0x367`, `0x366`, `0x301`, `0xfff` | 0 | | |
+
+State after the proprietary driver is unloaded: the D11 core is in reset
+with its clock off (wrapper I/O control `0x0`, reset control `0x1`). A
+driver must run the core enable sequence before touching D11 registers.
 
 D11 revision 42 means radio registers are reached through `0x3d8`/`0x3da`
 (confirmed in the trace).
