@@ -835,6 +835,13 @@ channel set; `PHY[0x070]` bits 13–15 all set), step 5.13 saves the current
 per-core indices (observed `0x14`, `0x14`, `0x14` from `PHY[0x640]`,
 `[0x840]`, `[0xa40]`) and step 5.15 writes them back to `PHY[0x644]` etc.
 
+Verified on hardware (stage 12, 2026-12-10): after channel 1 → channel 2
+all 45 logged values equal wl's state after its channel-2 set, except
+values that wl changes between the two channel sets and the open driver
+does not do yet: `PHY[0x070]` bit 10 (TX power control setup) and radio
+`0x22c` bit 8 of core 1 (calibration), plus the known RC calibration and
+radio `0x122` differences.
+
 ## Open points
 
 - Board values come from the SPROM ([srom.md](srom.md)); only the
