@@ -1,0 +1,55 @@
+# Register access
+
+PHY and radio registers are not memory-mapped directly. They are reached
+through an address/data pair in the MMIO space of the 802.11 MAC core ("D11
+core"). All offsets below are relative to the D11 core's register window.
+
+Which backplane address the D11 core has, and how BAR0 is pointed at it, is
+standard BCMA enumeration (see the kernel's `bcma` driver) and still has to be
+confirmed on the BCM4360.
+
+## PHY registers
+
+| Offset | Width | Name (ours) |
+|---|---|---|
+| `0x3fc` | 16/32 | PHY address |
+| `0x3fe` | 16 | PHY data |
+
+- **Write:** one 32-bit write to `0x3fc` with `(value << 16) | reg`. Address and
+  data land in one bus cycle.
+- **Read:** 16-bit write of `reg` to `0x3fc`, then 16-bit read from `0x3fe`.
+- **Modify (mask, value):** select `reg` via `0x3fc`, read `0x3fe`, write back
+  `(old & ~mask) | (value & mask)` to `0x3fe`.
+
+## Radio registers
+
+Two register pairs exist; the choice depends on the D11 core revision:
+
+| D11 core revision | Address | Data |
+|---|---|---|
+| < 24 (0x18), or exactly 27 (0x1b) | `0x3f6` | `0x3fa` |
+| all others | `0x3d8` | `0x3da` |
+
+Revision 22 (0x16) is an exception that uses the second pair unless the PHY
+is of an older type; irrelevant for the BCM4360.
+
+The BCM4360's D11 core revision is expected to be ≥ 24, so the `0x3d8`/`0x3da`
+pair applies. **To be confirmed** on hardware.
+
+- **Write:** 16-bit write of `reg` to the address register, then 16-bit write
+  of the value to the data register.
+- **Read:** 16-bit write of `reg` to the address register, then 16-bit read
+  from the data register. On the AC-PHY no read flag is ORed into `reg` (older
+  PHY types set bits `0x40`, `0x80`, `0x100` or `0x200` for reads).
+- **Modify (mask, value):** read, then write `(old & ~mask) | (value & mask)`.
+
+## Posted-write flushing (PCI only)
+
+On PCI the driver counts consecutive register writes. When the count reaches a
+configurable limit, it performs a dummy read to flush posted writes, then
+resets the counter. Any register read also resets the counter.
+
+- before a PHY write: dummy 16-bit read of offset `0x3e0`
+- before a radio write: dummy 32-bit read of offset `0x120`
+
+The limit value is still unknown; flushing after every write is a safe start.

@@ -30,10 +30,46 @@ registers. Each channel has a record of 58 16-bit words:
 | 14 | 0x8db | 27 | 0x892 | 40 | 0x668 | | |
 
 Register numbers with bit `0x800` set address a second register bank (meaning
-of the bit to be confirmed in register-access.md).
+of the bit to be confirmed).
 
 The per-channel values themselves are **not** part of this specification yet;
 see clean-room rule 3.
+
+## Fixed adjustments after the tuning record (radio revisions 3–8)
+
+Applied right after the 50 record writes, in this order. "Channel" is the
+channel number from the chanspec being set.
+
+1. Radio revision < 4 only:
+   - radio reg `0x323` = `0x03e9`
+   - radio reg `0x523` = `0x03e9`
+   - radio reg `0x892`: bits 8–15 = `0xa0` (other bits kept)
+2. Channel 4 only:
+   - radio reg `0x8d6` = `0x0ce4` (overrides record word 12)
+   - radio reg `0x8ec`: bits 4–6 = `0b101` (other bits kept)
+3. Always: radio reg `0x645`: bits 12–14 set.
+4. 5 GHz band only: **RF PLL loop set to 150 kHz** (next section).
+5. Radio revision > 3: radio reg `0x723` = `0x83e0` (overrides record word 51).
+
+## RF PLL 150 kHz loop setting (5 GHz)
+
+Overrides five of the PLL registers loaded from the tuning record (words
+22–26). The name suggests it sets the PLL loop bandwidth to 150 kHz;
+the meaning of the individual fields is not yet known.
+
+| Step | Radio reg | Operation |
+|---|---|---|
+| 1 | `0x8c9` | bits 8–15 = `0x00` |
+| 2 | `0x8c9` | bits 0–7 = `0x02` |
+| 3 | `0x8ca` | write `0x0002` |
+| 4 | `0x8cc` | bits 0–7 = `0x02` |
+| 5 | `0x8cc` | bits 8–15 = `0xff` |
+| 6 | `0x8c7` | write `0xffff` |
+| 7 | `0x8c8` | write `0xffff` |
+
+So in the 5 GHz band, record words 22–26 are effectively replaced by:
+`0x8c9` = `0x0002`, `0x8ca` = `0x0002`, `0x8cc` = `0xff02`, `0x8c7` = `0xffff`,
+`0x8c8` = `0xffff`.
 
 ## Sequence around tuning (outline)
 
@@ -44,7 +80,7 @@ see clean-room rule 3.
 4. Pulse PHY reg `0x728` bit 8 (set, wait 1 µs, clear) when band or bandwidth
    changed.
 5. Write the 50 radio registers from the tuning record.
-6. Fine-tune the RF PLL (details todo).
+6. Fixed adjustments and, on 5 GHz, the 150 kHz PLL loop setting (above).
 7. Channel-dependent PHY setup, TX power control re-init, RX core setup
    (details todo).
 8. Release carrier search.
