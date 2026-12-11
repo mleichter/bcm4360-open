@@ -119,6 +119,7 @@
 #define D11_FIFO_54C		0x054c
 #define D11_FIFO_54E		0x054e
 #define D11_FIFO_550		0x0550
+#define D11_IFS_SLOT		0x0684		/* chanset.md band init 5 */
 #define D11_MACCLK_LO		0x062e		/* phase 8d */
 #define D11_MACCLK_HI		0x0630
 #define D11_UNKNOWN_688		0x0688
@@ -194,6 +195,12 @@ struct bcm4360_wt_ent {
 	u8 width;		/* 2 or 4 */
 };
 
+/* host flags (chanset.md "Host flags"): words 0-4, bands to change */
+#define BCM4360_MHF_WORDS	5
+#define BCM4360_MHF_2G		BIT(0)
+#define BCM4360_MHF_5G		BIT(1)
+#define BCM4360_MHF_BOTH	(BCM4360_MHF_2G | BCM4360_MHF_5G)
+
 struct bcm4360_dev {
 	struct pci_dev *pdev;
 	void __iomem *regs;
@@ -213,8 +220,11 @@ struct bcm4360_dev {
 	u8 rc_cap;		/* RC calibration pass 2 */
 	u16 chanspec;		/* current channel (chanspec.md) */
 	unsigned int crs_hold;	/* carrier-search hold count (chanset.md) */
-	u8 tx_idx[BCM4360_RF_CORES];
-	bool aci_hw, aci_w2nb;	/* interference mode (chanset.md) */	/* TX gain index per core (chanset.md 5.12) */
+	u8 tx_idx[BCM4360_RF_CORES];	/* TX gain index per core (chanset.md 5.12) */
+	bool aci_hw, aci_w2nb;	/* interference mode (chanset.md) */
+	u16 mhf[2][BCM4360_MHF_WORDS];	/* host flags per band (chanset.md) */
+	bool mhf_5g;		/* band whose host flags are in shared memory */
+	bool mhf_live;		/* host flags written, changes go to shm */
 	struct bcm4360_srom srom;
 	struct bcm4360_wt_ent *wt;	/* NULL unless recording */
 	unsigned int wt_n, wt_max;
@@ -269,6 +279,9 @@ int bcm4360_ucode_start(struct bcm4360_dev *dev);
 void bcm4360_psm_halt(struct bcm4360_dev *dev);
 int bcm4360_mac_setup(struct bcm4360_dev *dev);
 int bcm4360_mac_finish(struct bcm4360_dev *dev);
+void bcm4360_mhf(struct bcm4360_dev *dev, unsigned int word, u16 mask, u16 val,
+		 unsigned int bands);
+int bcm4360_mac_band_init(struct bcm4360_dev *dev, bool g5, bool full);
 
 /* dma.c: phase 8c */
 int bcm4360_dma_init(struct bcm4360_dev *dev);

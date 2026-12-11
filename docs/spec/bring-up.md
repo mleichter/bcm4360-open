@@ -233,8 +233,9 @@ index (`byte offset >> 2`); bit 1 of the byte offset selects the low
 2. Read PMU PLL control registers 2 and 3 (through `0x660`/`0x664`) and
    program `0x62e` = `0x614b`, `0x630` = `0x0006` (MAC clock fraction;
    formula todo, values observed here).
-3. Shared memory bytes `0x5e` = `0x0110`, `0x60`/`0x62` = `0x0000`/`0x1140`,
-   `0x78` = `0x0000`, `0xd4` = `0x0081` (meaning todo).
+3. Host flags of the 2.4 GHz band: shared memory bytes `0x5e` = `0x0110`,
+   `0x60`/`0x62` = `0x0000`/`0x1140`, `0x78` = `0x0000`, `0xd4` = `0x0081`
+   ([chanset.md](chanset.md#host-flags)).
 
 Then the band-specific initial values are written (firmware.md), followed by
 phase 9.

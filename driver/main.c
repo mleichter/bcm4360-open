@@ -131,6 +131,10 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 		return err;
 	/* wl's default interference mitigation, set after the first channel */
 	bcm4360_interference_on(dev);
+	/* chanset.md "Band init sequence", steps 4-10 at init */
+	err = bcm4360_mac_band_init(dev, false, false);
+	if (err)
+		return err;
 	/* stage 12: channel change at runtime (chanset.md) */
 	if (stage == 12 && wtrace)
 		bcm4360_wt_start(dev);

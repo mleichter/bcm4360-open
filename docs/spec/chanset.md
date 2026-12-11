@@ -864,21 +864,76 @@ Observed on channel 36 (range 1): reciprocity entries (`0x27ce`, `0xc970`,
 `0x7929`), i.e. rpcal5gb0 = `0x1244`; TSSI bias table 7 `0x3cd`/`0x3dd`/
 `0x3ed` = `0x02d3`/`0x05d0`/`0x02d3` (pdgain5g 16, column 1).
 
-## MAC band switch
+## MAC band init
 
-Before a channel set that changes the band (MAC suspended):
+### Host flags
+
+The microcode reads five 16-bit option words, the *host flags*, at shared
+memory bytes `0x5e`, `0x60`, `0x62`, `0x78`, `0xd4` (words 0–4). The driver
+keeps one set per band. A change names the bands it applies to (2.4 GHz,
+5 GHz, both, or the current band): it updates the named sets, and when the
+current band's word changes while the MAC is up, writes that word to shared
+memory at once. "Both" always includes the current band.
+
+Initial sets (written at bring-up phase 8d for 2.4 GHz):
+
+| Word | Byte | 2.4 GHz | 5 GHz |
+|---|---|---|---|
+| 0 | `0x5e` | `0x0110` | `0x0100` |
+| 1 | `0x60` | `0x0000` | `0x0000` |
+| 2 | `0x62` | `0x1140` | `0x0040` |
+| 3 | `0x78` | `0x0000` | `0x0000` |
+| 4 | `0xd4` | `0x0081` | `0x0080` |
+
+The bits only 2.4 GHz has (word 0 `0x0010`, word 2 `0x1000` and `0x0100`,
+word 4 `0x0001`) belong to Bluetooth coexistence, which is enabled on this
+board and only applies to 2.4 GHz. Word 4 bit 3 (`0x0008`) is set by the
+band init below.
+
+wl sets further bits in both bands at runtime, all for features this driver
+does not have yet (word 1 `0x0010` and `0x0400` during scans, word 3
+`0x0020` and `0x0040`, word 4 `0x8000` for probe-request reporting); before
+its band change 13 → 36 the 2.4 GHz set was `0x0110`/`0x0410`/`0x1140`/
+`0x0060`/`0x8081` and the 5 GHz set `0x0100`/`0x0410`/`0x0040`/`0x0060`/
+`0x8080`.
+
+### Band init sequence
+
+On a band change, before the PHY channel set and with the MAC suspended:
 
 1. D11 wrapper I/O control bit 13 (`0x2000`, the PHY's "G mode") = 1 for
    2.4 GHz, 0 for 5 GHz.
-2. Band-specific MAC settings (rate tables in shared memory, registers
-   `0x680`–`0x700`): todo; the PHY does not depend on them.
+2. Write the new band's five host-flag words (words 0–4 in order).
+3. Write the band-specific initial values (`bsinitvals42.bin`) again, as
+   in bring-up phase 8d. They are the same for both bands.
+
+Then, on a band change and also once at init after the first channel set
+(where steps 1–3 were done by bring-up):
+
+4. Contention window: scratch word 3 = 15 (minimum), scratch word 4 = 1023
+   (maximum).
+5. Slot time: 5 GHz always short: `0x684` = `0x0207`, shared memory byte
+   `0x10` = 9. 2.4 GHz uses the BSS's slot setting, long until known:
+   `0x684` = `0x0212`, byte `0x10` = 20 (the bsinitvals value).
+6. Shared memory byte `0x52` = PHY type (`0x3e0` bits 8–11, 11 here),
+   byte `0x50` = PHY revision (`0x3e0` bits 0–7, 1 here).
+7. With Bluetooth coexistence enabled: shared memory byte `0x22` bits 6–9
+   = 1, or 2 if boardflags2 bit 23 is set (read-modify-write; this board:
+   `0x0040`). wl also re-writes the PHY-control word of the eight OFDM
+   rate-table entries here, which leaves them unchanged for this PHY type.
+8. Shared memory byte `0x94` = `0x0200` (PHY-type constant).
+9. Host flags, both bands: word 4 bit 3 = 1 on 5 GHz, 0 on 2.4 GHz.
+10. Shared memory byte `0x64` = `0x0480`.
+
+The new chanspec then goes to shared memory byte `0xa0`, followed by the
+PHY channel set. At init, wl's order is: bring-up, first channel set,
+interference mitigation, then steps 4–10.
 
 Verified on hardware (band change channel 2 → 36, 20 MHz, compared write
-by write with wl's change channel 13 → 36): 2297 of 2352 writes equal. The
-rest: the MAC rate tables above; `PHY[0x728]` bit 11 (interference mode,
-since added); repeated or byte-wise writes of the same values; and
-`PHY[0x070]` / the TX power indices at `0x644`, which are wl's runtime
-power-control state.
+by write with wl's change channel 13 → 36, before steps 2–10 existed):
+2302 of 2352 writes equal. The rest: steps 2–10; repeated or byte-wise
+writes of the same values; and `PHY[0x070]` / the TX power indices at
+`0x644`, which are wl's runtime power-control state.
 
 ## Channel change at runtime
 

@@ -392,6 +392,38 @@ int bcm4360_mac_setup(struct bcm4360_dev *dev)
 
 /* --- phase 8d and the band-specific initial values --- */
 
+/* chanset.md "Host flags" */
+static const u16 mhf_shm[BCM4360_MHF_WORDS] = { 0x5e, 0x60, 0x62, 0x78, 0xd4 };
+static const u16 mhf_init_2g[BCM4360_MHF_WORDS] = {
+	0x0110, 0x0000, 0x1140, 0x0000, 0x0081
+};
+static const u16 mhf_init_5g[BCM4360_MHF_WORDS] = {
+	0x0100, 0x0000, 0x0040, 0x0000, 0x0080
+};
+
+static void mhf_write_all(struct bcm4360_dev *dev, bool g5)
+{
+	int i;
+
+	dev->mhf_5g = g5;
+	for (i = 0; i < BCM4360_MHF_WORDS; i++)
+		bcm4360_shm_write16(dev, SHM_SHARED, mhf_shm[i], dev->mhf[g5][i]);
+}
+
+void bcm4360_mhf(struct bcm4360_dev *dev, unsigned int word, u16 mask, u16 val,
+		 unsigned int bands)
+{
+	u16 old = dev->mhf[dev->mhf_5g][word];
+	int b;
+
+	for (b = 0; b < 2; b++)
+		if (bands & (b ? BCM4360_MHF_5G : BCM4360_MHF_2G))
+			dev->mhf[b][word] = (dev->mhf[b][word] & ~mask) | val;
+	if (dev->mhf_live && dev->mhf[dev->mhf_5g][word] != old)
+		bcm4360_shm_write16(dev, SHM_SHARED, mhf_shm[word],
+				    dev->mhf[dev->mhf_5g][word]);
+}
+
 int bcm4360_mac_finish(struct bcm4360_dev *dev)
 {
 	dev_info(&dev->pdev->dev, "shm[0x92] %04x (expect 0acc)\n",
@@ -409,11 +441,44 @@ int bcm4360_mac_finish(struct bcm4360_dev *dev)
 	d11_write16(dev, D11_MACCLK_LO, 0x614b);	/* todo: derive from PLL */
 	d11_write16(dev, D11_MACCLK_HI, 0x0006);
 
-	bcm4360_shm_write16(dev, SHM_SHARED, 0x5e, 0x0110);
-	bcm4360_shm_write16(dev, SHM_SHARED, 0x60, 0x0000);
-	bcm4360_shm_write16(dev, SHM_SHARED, 0x62, 0x1140);
-	bcm4360_shm_write16(dev, SHM_SHARED, 0x78, 0x0000);
-	bcm4360_shm_write16(dev, SHM_SHARED, 0xd4, 0x0081);
+	memcpy(dev->mhf[0], mhf_init_2g, sizeof(mhf_init_2g));
+	memcpy(dev->mhf[1], mhf_init_5g, sizeof(mhf_init_5g));
+	mhf_write_all(dev, false);
+	dev->mhf_live = true;
 
 	return bcm4360_write_initvals(dev, BCM4360_FW_BSINITVALS);
+}
+
+/*
+ * chanset.md "Band init sequence". full: band change, steps 2-10 (step 1,
+ * the G-mode bit, is the caller's); otherwise steps 4-10 after the first
+ * channel set at init.
+ */
+int bcm4360_mac_band_init(struct bcm4360_dev *dev, bool g5, bool full)
+{
+	u16 phyver;
+	int err;
+
+	phyver = d11_read16(dev, D11_PHY_VERSION);
+	if (full) {
+		mhf_write_all(dev, g5);
+		err = bcm4360_write_initvals(dev, BCM4360_FW_BSINITVALS);
+		if (err)
+			return err;
+	}
+	bcm4360_shm_write16(dev, SHM_SCRATCH, 3, 15);		/* cwmin */
+	bcm4360_shm_write16(dev, SHM_SCRATCH, 4, 1023);		/* cwmax */
+	/* slot time; 2.4 GHz: long until a BSS asks for short */
+	d11_write16(dev, D11_IFS_SLOT, g5 ? 0x0207 : 0x0212);
+	bcm4360_shm_write16(dev, SHM_SHARED, 0x10, g5 ? 9 : 20);
+	bcm4360_shm_write16(dev, SHM_SHARED, 0x52, (phyver >> 8) & 0xf);
+	bcm4360_shm_write16(dev, SHM_SHARED, 0x50, phyver & 0xff);
+	/* Bluetooth coexistence is on (host flags); field 1, or 2 by boardflags2 */
+	bcm4360_shm_write16(dev, SHM_SHARED, 0x22,
+			    (bcm4360_shm_read16(dev, SHM_SHARED, 0x22) & 0xfc3f) |
+			    (dev->srom.boardflags2 & BIT(23) ? 0x0080 : 0x0040));
+	bcm4360_shm_write16(dev, SHM_SHARED, 0x94, 0x0200);
+	bcm4360_mhf(dev, 4, 0x0008, g5 ? 0x0008 : 0, BCM4360_MHF_BOTH);
+	bcm4360_shm_write16(dev, SHM_SHARED, 0x64, 0x0480);
+	return 0;
 }

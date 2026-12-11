@@ -1572,9 +1572,15 @@ out:
  */
 int bcm4360_set_channel(struct bcm4360_dev *dev, u16 cs)
 {
-	/* chanset.md "MAC band switch" (rate tables: todo) */
-	if (cs_is_5g(cs) != cs_is_5g(dev->chanspec))
+	/* chanset.md "Band init sequence" */
+	if (cs_is_5g(cs) != cs_is_5g(dev->chanspec)) {
+		int err;
+
 		d11_ioctl_mod(dev, BIT(13), cs_is_5g(cs) ? 0 : BIT(13));
+		err = bcm4360_mac_band_init(dev, cs_is_5g(cs), true);
+		if (err)
+			return err;
+	}
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x0a0, cs);
 	return bcm4360_chanset(dev, cs, false);
 }
