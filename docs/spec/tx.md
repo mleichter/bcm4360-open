@@ -211,3 +211,6 @@ per step, one core, 6 Mbit/s OFDM on 5 GHz and 1 Mbit/s CCK on 2.4 GHz:
   channel did not answer. Transmission on 2.4 GHz therefore works; open
   whether those access points ignore CCK probe requests or whether the
   2.4 GHz gain at a given index is much lower than on 5 GHz.
+- Same steps at 6 Mbit/s OFDM: again only the distant access point
+  answered, at index 24 (2 responses, −88 to −87 dBm). The rate is not
+  the reason.

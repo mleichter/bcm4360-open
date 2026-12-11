@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # Count frames on a monitor interface for a few seconds. Prints counts per
-# frame type, FCS failures and the signal range only (no addresses).
+# frame type, FCS failures and the signal range, plus one anonymous line
+# per beaconing access point (signal, hidden SSID); no addresses or SSIDs.
 # Usage (as root): moncount.py IFACE SECONDS
 import socket, struct, sys, time
 
@@ -10,6 +11,7 @@ s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
 s.bind((iface, 0))
 s.settimeout(0.2)
 cnt = {}
+aps = {}
 bad = total = 0
 sig = []
 end = time.time() + secs
@@ -51,7 +53,23 @@ while time.time() < end:
     t = {0: 'mgmt', 1: 'ctrl', 2: 'data', 3: 'ext'}[(fc >> 2) & 3]
     if t == 'mgmt' and fc & 0xf0 == 0x80:
         t = 'beacon'
+        f = p[rtlen:]
+        # anonymous per-AP record: index by first appearance, no address
+        if len(f) >= 38:
+            src = f[10:16]
+            hidden = None
+            if f[36] == 0:              # SSID element first in the body
+                ln = f[37]
+                hidden = ln == 0 or not any(f[38:38 + ln])
+            a = aps.setdefault(src, {'n': 0, 'sig': [], 'hidden': hidden})
+            a['n'] += 1
+            if dbm is not None:
+                a['sig'].append(dbm)
     cnt[t] = cnt.get(t, 0) + 1
 print(f'{iface}: {total} frames in {secs:g} s, FCS failed {bad}, ' +
       ', '.join(f'{k} {v}' for k, v in sorted(cnt.items())) +
       (f'; signal {min(sig)}..{max(sig)} dBm' if sig else '; no signal values'))
+for i, a in enumerate(sorted(aps.values(), key=lambda a: -max(a['sig'] or [-127]))):
+    print(f'  AP {i + 1}: {a["n"]} beacons, signal ' +
+          (f'{min(a["sig"])}..{max(a["sig"])} dBm' if a['sig'] else 'n/a') +
+          {True: ', hidden SSID', False: '', None: ', SSID unknown'}[a['hidden']])
