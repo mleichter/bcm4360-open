@@ -48,6 +48,10 @@ static bool rxba = true;
 module_param(rxba, bool, 0644);
 MODULE_PARM_DESC(rxba, "With ht=1: accept receive block-ack sessions (A-MPDU from the peer)");
 
+static bool rxdbg;
+module_param(rxdbg, bool, 0444);
+MODULE_PARM_DESC(rxdbg, "Debug: keep control frames, count aggregation clues in received frames");
+
 static bool itssi = true;
 module_param(itssi, bool, 0644);
 MODULE_PARM_DESC(itssi, "TX power control: measure the idle TSSI per channel set (default on; off = reset value 0x25c)");
@@ -156,6 +160,52 @@ static void bcn_check(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 			 n, d, (s16)((u16)ts - get_unaligned_le16(buf + 0x14)));
 }
 
+/* debug (rxdbg): clues whether the peer sends A-MPDUs (ampdu.md) */
+static void rx_debug(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
+		     unsigned int len, int ft)
+{
+	u16 fc = get_unaligned_le16(f), t = get_unaligned_le16(buf + 0x14);
+	u16 st1 = get_unaligned_le16(buf + 0x10), st2 = get_unaligned_le16(buf + 0x12);
+	u16 p0 = get_unaligned_le16(buf + 0x04);
+	int i;
+
+	if (ieee80211_is_back_req(cpu_to_le16(fc)))
+		dev->rxd.bar++;
+	if (ieee80211_is_back(cpu_to_le16(fc)))
+		dev->rxd.ba++;
+	if (ft != 2 || !ieee80211_is_data(cpu_to_le16(fc)))
+		return;
+	if (dev->rxd.ht_data++ && t == dev->rxd.last_t)
+		dev->rxd.same_t++;
+	dev->rxd.last_t = t;
+	for (i = 0; i < ARRAY_SIZE(dev->rxd.h); i++) {
+		typeof(dev->rxd.h[0]) *h = &dev->rxd.h[i];
+
+		if (h->n && (h->st1 != st1 || h->st2 != st2 || h->p0 != p0))
+			continue;
+		h->st1 = st1;
+		h->st2 = st2;
+		h->p0 = p0;
+		h->n++;
+		break;
+	}
+}
+
+static void rx_debug_log(struct bcm4360_dev *dev)
+{
+	int i;
+
+	if (!rxdbg)
+		return;
+	dev_info(&dev->pdev->dev, "rxdbg: HT data %u, same rx time as previous %u, BAR %u, BA %u\n",
+		 dev->rxd.ht_data, dev->rxd.same_t, dev->rxd.bar, dev->rxd.ba);
+	for (i = 0; i < ARRAY_SIZE(dev->rxd.h) && dev->rxd.h[i].n; i++)
+		dev_info(&dev->pdev->dev, "rxdbg: phy0 %04x st1 %04x st2 %04x: %u\n",
+			 dev->rxd.h[i].p0, dev->rxd.h[i].st1, dev->rxd.h[i].st2,
+			 dev->rxd.h[i].n);
+	memset(&dev->rxd, 0, sizeof(dev->rxd));
+}
+
 static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 {
 	struct ieee80211_rx_status *st;
@@ -182,6 +232,8 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	st->freq = ieee80211_channel_to_frequency(ch, st->band);
 	ft = get_unaligned_le16(buf + 0x04) & 3;	/* rx.md "Rate and signal" */
 	dev->rx_ft[ft]++;
+	if (rxdbg)
+		rx_debug(dev, buf, f, len, ft);
 	if (ft == 2) {		/* HT-SIG */
 		st->encoding = RX_ENC_HT;
 		st->rate_idx = plcp[0] & 0x7f;
@@ -530,6 +582,7 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 		dev_info(&dev->pdev->dev, "rx frames CCK/OFDM/HT/VHT: %u/%u/%u/%u\n",
 			 dev->rx_ft[0], dev->rx_ft[1], dev->rx_ft[2], dev->rx_ft[3]);
 		memset(dev->rx_ft, 0, sizeof(dev->rx_ft));
+		rx_debug_log(dev);
 	}
 	dev->started = false;
 	WRITE_ONCE(dev->irq_on, false);
@@ -729,7 +782,7 @@ static void bcm4360_op_configure_filter(struct ieee80211_hw *hw,
 			FIF_BCN_PRBRESP_PROMISC;
 	if (*total_flags & FIF_OTHER_BSS)
 		f |= MACCTL_PROMISC_ONLY;
-	if (*total_flags & FIF_CONTROL)
+	if ((*total_flags & FIF_CONTROL) || rxdbg)
 		f |= MACCTL_KEEP_CTL;
 	if (*total_flags & FIF_BCN_PRBRESP_PROMISC)
 		f |= MACCTL_BCN_ALL;

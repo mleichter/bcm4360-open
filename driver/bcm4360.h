@@ -277,6 +277,11 @@ struct bcm4360_dev {
 	struct ieee80211_vif *sta_vif;	/* station interface, if any */
 	u32 rx_filter;			/* MAC control filter bits (station.md) */
 	unsigned int rx_ft[4];		/* debug: received frames per format (rx.md) */
+	struct {			/* debug (rxdbg): aggregation clues */
+		unsigned int ht_data, same_t, bar, ba;
+		u16 last_t;
+		struct { u16 st1, st2, p0; unsigned int n; } h[8];
+	} rxd;
 	unsigned int bcn_seen;		/* debug: own network's beacons since association */
 	s64 bcn_dmin, bcn_dmax;		/* debug: beacon timestamp - TSF register, µs */
 	bool started;			/* mac80211 start() .. stop() */
