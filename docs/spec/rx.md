@@ -1,7 +1,8 @@
 # Receive path
 
 Status: derived from the reference driver's behaviour and its register
-accesses during reception; first receive test pending. Register offsets are
+accesses during reception; receiving verified on hardware (beacons on
+channel 1, valid FCS). Register offsets are
 D11 core registers unless noted. The RX DMA engine and its ring are set up
 in bring-up phase 8c ([bring-up.md](bring-up.md)).
 
@@ -54,10 +55,12 @@ hold received data. After processing, a buffer is posted again.
 | Offset | Content |
 |---|---|
 | `0x00` | 16-bit length *n*: the number of bytes after the RX offset |
-| `0x00`–`0x27` | RX header (below), RX offset 40 bytes |
-| 40 | received data: optional 2 pad bytes, then the 802.11 frame |
+| `0x00`–`0x17` | RX header written by the hardware (below) |
+| `0x18`–`0x27` | not written by the hardware (rest of the 40-byte RX offset; wl keeps its own data there) |
+| 40 | received data: 2 pad bytes if RX status 1 bit 2 is set, then the 6-byte PLCP header, then the 802.11 frame including its 4-byte FCS |
 
-The data occupies RX offset + *n* bytes; if that exceeds the buffer size,
+The 802.11 frame is *n* − pad − 6 bytes long. The data occupies RX
+offset + *n* bytes; if that exceeds the buffer size,
 the frame continues in the following buffers (wl discards such frames
 unless control bit 10 is set).
 
@@ -70,11 +73,11 @@ unless control bit 10 is set).
 |---|---|---|
 | `0x00` | length | see above |
 | `0x04` | PHY RX status 0 | bits 0–1: frame type; wl discards frames with bit 4, 8 or 9 set |
-| `0x06`–`0x0e` | PHY RX status 1–5 | PHY-specific (signal strength etc.), todo |
+| `0x06`–`0x0e` | PHY RX status 1–5 | PHY-specific, todo; observed: bytes `0x09`–`0x0b` vary per frame like a signed per-core signal level (around −90) |
 | `0x10` | RX status 1 | bit 0: frame discarded by wl (bad FCS); bit 2: 2 pad bytes precede the frame |
 | `0x12` | RX status 2 | bit 0: part of an A-MSDU; bits 1–2: its position |
 | `0x16` | chanspec | channel the frame was received on ([chanspec.md](chanspec.md)) |
-| `0x18`–`0x1b` | — | wl stores its own receive timestamp here |
+| `0x18`–`0x1b` | — | not written by the hardware; wl stores its own receive timestamp here |
 
 ## MAC control bits for reception
 

@@ -16,6 +16,8 @@
 #define RX_BUF_SIZE	4096
 #define RX_OFFSET	40		/* bits 1-7 of DMA_RX_CTL_ON */
 #define RX_HDR_LOG	8		/* headers logged in full */
+#define RX_HDR_LEN	24		/* bytes of RX header the hardware writes */
+#define RX_PLCP_LEN	6
 
 #define RXDESC_EOT	BIT(28)
 
@@ -58,7 +60,7 @@ static void rx_account(struct bcm4360_dev *dev, struct rx_stats *s,
 	u16 st1 = get_unaligned_le16(buf + 0x10);
 	u16 cs = get_unaligned_le16(buf + 0x16);
 	unsigned int pad = st1 & BIT(2) ? 2 : 0, len, i;
-	const u8 *f = buf + RX_OFFSET + pad;
+	const u8 *f = buf + RX_OFFSET + pad + RX_PLCP_LEN;
 	u16 fc;
 
 	s->frames++;
@@ -68,7 +70,7 @@ static void rx_account(struct bcm4360_dev *dev, struct rx_stats *s,
 	}
 	if (s->frames <= RX_HDR_LOG)
 		dev_info(&dev->pdev->dev, "rx hdr %u: %*ph\n", s->frames,
-			 RX_OFFSET, buf);
+			 RX_HDR_LEN, buf);
 	if (pad)
 		s->pad++;
 	if (st1 & BIT(0))
@@ -80,10 +82,9 @@ static void rx_account(struct bcm4360_dev *dev, struct rx_stats *s,
 	if (i == s->nchan && i < ARRAY_SIZE(s->chanspec))
 		s->chanspec[s->nchan++] = cs;
 
-	len = n - pad;
-	if (len < 4 + 2)
+	if (n < pad + RX_PLCP_LEN + 10 + 4)
 		return;
-	/* does the length include the FCS? */
+	len = n - pad - RX_PLCP_LEN;		/* 802.11 frame incl. FCS */
 	if ((~crc32_le(~0, f, len - 4)) == get_unaligned_le32(f + len - 4))
 		s->fcs_ok++;
 	else
@@ -171,7 +172,7 @@ int bcm4360_rx_test(struct bcm4360_dev *dev, unsigned int ms)
 	st = d11_read32(dev, D11_DMA_RX + DMA_RXSTAT0);
 
 	dev_info(&dev->pdev->dev,
-		 "rx: %u ms, %u polls, %u frames (%u too long), length incl. FCS %u/%u, rxstatus1 bit0 %u, pad %u, phy drop bits %u\n",
+		 "rx: %u ms, %u polls, %u frames (%u too long), FCS ok %u/%u, rxstatus1 bit0 %u, pad %u, phy drop bits %u\n",
 		 ms, polls, s.frames, s.multi, s.fcs_ok, s.fcs_ok + s.fcs_bad,
 		 s.st1_bad, s.pad, s.phy_drop);
 	dev_info(&dev->pdev->dev,
