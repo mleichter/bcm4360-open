@@ -153,9 +153,9 @@ static int build_txh(struct bcm4360_dev *dev, u8 *h, const u8 *frame,
 	if (len >= 24 && (fc & IEEE80211_FCTL_FTYPE) != IEEE80211_FTYPE_CTL)
 		put_unaligned_le16(get_unaligned_le16(frame + 22), h + TXH_SEQ);
 
-	/* tx.md "PHY TX control words": 20 MHz frame on core 0 */
+	/* tx.md "PHY TX control words": 20 MHz frame */
 	put_unaligned_le16((cck ? TXC0_CCK : TXC0_OFDM) | TXC0_ONE |
-			   TXC0_CORES(1), r + TXR_CTL0);
+			   TXC0_CORES(dev->tx_cores ?: 1), r + TXR_CTL0);
 	put_unaligned_le16((cs >> 8) & 7, r + TXR_CTL1);
 	put_unaligned_le16(idx, r + TXR_CTL2);
 	put_unaligned_le16(rate, r + TXR_RATE);

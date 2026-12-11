@@ -24,6 +24,10 @@ static int txrate;
 module_param(txrate, int, 0644);
 MODULE_PARM_DESC(txrate, "TX rate in 500 kbit/s units (2,4,11,22 CCK 2.4 GHz only; 12-108 OFDM); 0 = 1 Mbit/s on 2.4 GHz, 6 Mbit/s on 5 GHz");
 
+static int txcore = 1;
+module_param(txcore, int, 0644);
+MODULE_PARM_DESC(txcore, "mask of transmit cores, 1-7 (default 1 = core 0)");
+
 #define BCM4360_IRQS		(IRQ_DMA | IRQ_TXSTATUS)
 
 #define PCI_INT_MASK		0x94	/* rx.md "Host interrupt routing" */
@@ -213,6 +217,7 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	if (!rate || (g5 && rate < 12))
 		rate = g5 ? 12 : 2;
 	spin_lock_bh(&dev->tx_lock);
+	dev->tx_cores = clamp(READ_ONCE(txcore), 1, 7);
 	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len, rate, ack);
 	if (!err && bcm4360_tx_full(dev, fifo))
 		ieee80211_stop_queues(hw);

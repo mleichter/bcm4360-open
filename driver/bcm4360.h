@@ -262,6 +262,7 @@ struct bcm4360_dev {
 	struct bcm4360_txq txq[BCM4360_TX_RINGS];
 	spinlock_t tx_lock;		/* txq */
 	unsigned int txs_logged;
+	u8 tx_cores;			/* transmit core mask (tx.md control 0) */
 	bool tx_fixed;			/* fixed TX gain, power control off (tx.md) */
 
 	u8 rc_bw;		/* RC calibration pass 0 (bring-up.md 9d) */

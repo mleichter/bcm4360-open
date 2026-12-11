@@ -198,5 +198,8 @@ per step, one core, 6 Mbit/s OFDM on 5 GHz and 1 Mbit/s CCK on 2.4 GHz:
 - Channel 44: two access points answered with probe responses addressed
   to the test address at TX gain index 80 (80 responses to 20 requests;
   access points repeat unacknowledged responses), none at indices 96–127.
-- Channel 1 (1 Mbit/s CCK): no response at indices 80–127, although
-  access points are received there at up to −48 dBm. Open.
+- Channel 1: no response at indices 64–127, neither at 1 Mbit/s CCK nor
+  at 6 Mbit/s OFDM, although access points are received there at up to
+  −48 dBm. TX status is the same as on 5 GHz (one transmission per frame),
+  so the frames leave the MAC; the 2.4 GHz RF path is open. All tests so
+  far used core 0 only.
