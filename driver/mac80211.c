@@ -200,8 +200,16 @@ static void tx_done(struct bcm4360_dev *dev, void *cookie,
 	ieee80211_tx_info_clear_status(info);
 	if (s) {
 		dev->txs_since_cs++;
-		info->status.rates[0].count = max_t(int, s->attempts, 1);
-		info->status.rates[1].idx = -1;
+		/* tx.md "TX status": transmissions per rate entry */
+		if (info->status.rates[1].idx >= 0 && s->count[1]) {
+			info->status.rates[0].count = s->count[0];
+			info->status.rates[1].count = s->count[1];
+			if (IEEE80211_TX_MAX_RATES > 2)
+				info->status.rates[2].idx = -1;
+		} else {
+			info->status.rates[0].count = max_t(int, s->attempts, 1);
+			info->status.rates[1].idx = -1;
+		}
 		if (s->acked && !(info->flags & IEEE80211_TX_CTL_NO_ACK))
 			info->flags |= IEEE80211_TX_STAT_ACK;
 	}
@@ -221,6 +229,28 @@ static bool tx_channel_ok(u16 cs)
 	return ch >= 1 && ch <= 11;
 }
 
+/*
+ * Legacy rate of retry-chain entry @i in 500 kbit/s: -1 at the end of the
+ * chain, 0 for an entry that cannot be sent (HT/VHT, CCK on 5 GHz).
+ */
+static int legacy_rate(struct ieee80211_hw *hw, struct ieee80211_tx_info *info,
+		       int i, bool g5)
+{
+	struct ieee80211_tx_rate *tr = &info->control.rates[i];
+	struct ieee80211_supported_band *sb;
+	int r;
+
+	if (tr->idx < 0 || !tr->count)
+		return -1;
+	if (tr->flags & (IEEE80211_TX_RC_MCS | IEEE80211_TX_RC_VHT_MCS))
+		return 0;
+	sb = hw->wiphy->bands[info->band];
+	if (!sb || tr->idx >= sb->n_bitrates)
+		return 0;
+	r = sb->bitrates[tr->idx].bitrate / 5;
+	return g5 && r < 12 ? 0 : r;
+}
+
 static void bcm4360_op_tx(struct ieee80211_hw *hw,
 			  struct ieee80211_tx_control *control,
 			  struct sk_buff *skb)
@@ -231,7 +261,9 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	bool g5 = (dev->chanspec & 0xc000) == 0xc000;
 	unsigned int fifo;
 	bool ack;
-	int err, rate;
+	u8 rates[2];
+	unsigned int nent;
+	int err, i;
 
 	if (!tx || !dev->started || !tx_channel_ok(dev->chanspec) ||
 	    skb->len < 10) {
@@ -247,25 +279,40 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	      !ieee80211_is_ctl(h->frame_control);
 
 	/*
-	 * Rate: the module parameter if set, else mac80211's choice for the
-	 * first attempt (station.md), else the lowest mandatory rate.
+	 * Rates: the module parameter if set (one fixed entry), else
+	 * mac80211's retry chain for acknowledged data frames (up to two
+	 * entries, tx.md "TX header" 0x04), else its first rate; the lowest
+	 * mandatory rate if none is usable.
 	 */
-	rate = READ_ONCE(txrate);
-	if (!rate && info->control.rates[0].idx >= 0 &&
-	    !(info->control.rates[0].flags & (IEEE80211_TX_RC_MCS |
-					       IEEE80211_TX_RC_VHT_MCS))) {
-		struct ieee80211_rate *r = ieee80211_get_tx_rate(hw, info);
+	nent = 0;
+	rates[0] = READ_ONCE(txrate);
+	if (!rates[0]) {
+		unsigned int want = ack && ieee80211_is_data(h->frame_control) ?
+				    clamp(READ_ONCE(txent), 1, 2) : 1;
+		int r;
 
-		if (r)
-			rate = r->bitrate / 5;
+		/* entry e = chain entry e, so that tx_done() can report */
+		while (nent < want &&
+		       (r = legacy_rate(hw, info, nent, g5)) > 0)
+			rates[nent++] = r;
 	}
-	if (!rate || (g5 && rate < 12))
-		rate = g5 ? 12 : 2;
+	/* the status reports the chain entries the header follows */
+	for (i = nent; i < IEEE80211_TX_MAX_RATES; i++)
+		info->control.rates[i].idx = -1;
+	if (!nent) {
+		if (!rates[0])
+			rates[0] = g5 ? 12 : 2;
+		nent = 1;
+		info->control.rates[0].count = 1;
+	}
+	/* wl's rate-selected form always has two entries */
+	if (!READ_ONCE(txrate) && nent == 1 && ack &&
+	    ieee80211_is_data(h->frame_control) && READ_ONCE(txent) >= 2)
+		rates[nent++] = rates[0];
 	spin_lock_bh(&dev->tx_lock);
 	dev->tx_cores = clamp(READ_ONCE(txcore), 1, 7);
-	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len, rate, ack,
-			       ack && ieee80211_is_data(h->frame_control) ?
-			       clamp(READ_ONCE(txent), 1, 2) : 1);
+	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len, rates,
+			       nent, ack);
 	if (!err && bcm4360_tx_full(dev, fifo))
 		ieee80211_stop_queues(hw);
 	spin_unlock_bh(&dev->tx_lock);
@@ -542,7 +589,7 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev)
 	hw->wiphy->bands[NL80211_BAND_5GHZ] = b5;
 	hw->wiphy->interface_modes = BIT(NL80211_IFTYPE_MONITOR) |
 				     BIT(NL80211_IFTYPE_STATION);
-	hw->max_rates = 1;
+	hw->max_rates = 2;
 	hw->max_rate_tries = 7;
 	ieee80211_hw_set(hw, REPORTS_TX_ACK_STATUS);
 	ieee80211_hw_set(hw, RX_INCLUDES_FCS);

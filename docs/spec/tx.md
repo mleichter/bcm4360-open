@@ -101,8 +101,13 @@ Rate entry (offsets relative to the entry):
 | `+0x0e` | rate in units of 500 kbit/s |
 | `+0x10` | entry flags: bit 5 = last entry used (set on the last entry only); bits for RTS/CTS protection (0 without protection) |
 
-Entry 1 is wl's fallback for the retries after those at entry 0. The
-open driver repeats entry 0 there (no fallback rate yet).
+Entry 1 is the fallback for the retries after those at entry 0:
+observed on hardware, the microcode transmits up to 3 times with entry 0,
+then continues with entry 1 (wl's trace shows the switch after 2
+transmissions in some statuses; which shared-memory limit sets the number
+is open). The open driver puts the first two rates of mac80211's retry
+chain into entries 0 and 1 (entry 0 twice if the chain has one usable
+rate).
 
 ## PHY TX control words (AC-PHY)
 
@@ -242,3 +247,10 @@ entries for data frames): 693 of 700 statuses `0x00000101`, 4
 `0x00000102` (one retry each), 3 management frames with one entry
 `0x00010001`. With one entry for all frames (previous run) every
 acknowledged frame read `0x00010001`.
+
+Fallback (same day, fixed TX gain index 88 to provoke failures, rates
+from mac80211's rate control): statuses `0x01010003` … `0x01040003`
+(three failed transmissions at entry 0, then one to four at entry 1, the
+last acknowledged) for 135 of 503 data frames, e.g. 54/12 Mbit/s: 9
+frames, 27 transmissions at 54 and 9 at 12 Mbit/s, all acknowledged.
+All data frames were acknowledged; rate control settled at 12–18 Mbit/s.
