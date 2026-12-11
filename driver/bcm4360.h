@@ -238,6 +238,7 @@ struct bcm4360_txq {
 	void *buf[BCM4360_TX_SLOTS];
 	dma_addr_t buf_dma[BCM4360_TX_SLOTS];
 	void *skb[BCM4360_TX_SLOTS];
+	u8 nent[BCM4360_TX_SLOTS];	/* rate entries in the TX header */
 	unsigned int wr, rd;	/* next slot to fill / oldest pending */
 };
 
@@ -274,7 +275,8 @@ struct bcm4360_dev {
 	struct bcm4360_txq txq[BCM4360_TX_RINGS];
 	spinlock_t tx_lock;		/* txq */
 	unsigned int txs_logged;
-	struct { u32 w2, w3; bool acked; unsigned int n; } txs_hist[12];	/* debug */
+	struct { u32 w2, w3, w4; bool acked; unsigned int n; } txs_hist[12];	/* debug */
+	unsigned int txs_since_cs;	/* debug: TX status since channel set */
 	u8 tx_cores;			/* transmit core mask (tx.md control 0) */
 	bool tx_fixed;			/* fixed TX gain, power control off (tx.md) */
 	bool tpc;			/* run the power control setup (txpower.md) */
@@ -356,7 +358,8 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev);
 int bcm4360_tx_ring_start(struct bcm4360_dev *dev, unsigned int fifo);
 bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo);
 int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
-		     const u8 *frame, unsigned int len, u8 rate, bool ack);
+		     const u8 *frame, unsigned int len, u8 rate, bool ack,
+		     unsigned int nent);
 int bcm4360_tx_status(struct bcm4360_dev *dev,
 		      void (*done)(struct bcm4360_dev *dev, void *cookie,
 				   const struct bcm4360_txs *s));

@@ -32,6 +32,10 @@ static bool txpc;
 module_param(txpc, bool, 0644);
 MODULE_PARM_DESC(txpc, "hardware TX power control instead of a fixed gain index (applied at interface up)");
 
+static int txent = 2;
+module_param(txent, int, 0644);
+MODULE_PARM_DESC(txent, "rate entries for acknowledged data frames: 2 = wl's rate-selected form (default; entry 1 repeats entry 0), 1 = fixed-rate form");
+
 static int txpwr = 48;
 module_param(txpwr, int, 0644);
 MODULE_PARM_DESC(txpwr, "TX power control: cap of the per-core target in 0.25 dBm (default 48 = 12 dBm, wl's 2.4 GHz value)");
@@ -195,6 +199,7 @@ static void tx_done(struct bcm4360_dev *dev, void *cookie,
 	info = IEEE80211_SKB_CB(skb);
 	ieee80211_tx_info_clear_status(info);
 	if (s) {
+		dev->txs_since_cs++;
 		info->status.rates[0].count = max_t(int, s->attempts, 1);
 		info->status.rates[1].idx = -1;
 		if (s->acked && !(info->flags & IEEE80211_TX_CTL_NO_ACK))
@@ -258,7 +263,9 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 		rate = g5 ? 12 : 2;
 	spin_lock_bh(&dev->tx_lock);
 	dev->tx_cores = clamp(READ_ONCE(txcore), 1, 7);
-	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len, rate, ack);
+	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len, rate, ack,
+			       ack && ieee80211_is_data(h->frame_control) ?
+			       clamp(READ_ONCE(txent), 1, 2) : 1);
 	if (!err && bcm4360_tx_full(dev, fifo))
 		ieee80211_stop_queues(hw);
 	spin_unlock_bh(&dev->tx_lock);
@@ -342,6 +349,9 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 	struct bcm4360_dev *dev = hw_dev(hw);
 
 	if (tx) {
+		dev_info(&dev->pdev->dev, "stop: %u tx status since the last channel change\n",
+			 dev->txs_since_cs);
+		dev->txs_since_cs = 0;
 		bcm4360_txpwr_log(dev, "at stop");
 		bcm4360_txs_hist_log(dev);
 	}
@@ -438,6 +448,13 @@ static int bcm4360_op_config(struct ieee80211_hw *hw, int radio_idx,
 	if (dev->tpc) {
 		tpc_cap_update(dev);
 		dev->itssi = READ_ONCE(itssi);
+	}
+	/* debug (txpower.md "Readback"): state before the channel set */
+	if (dev->tpc && dev->txs_since_cs) {
+		dev_info(&dev->pdev->dev, "channel change after %u tx status\n",
+			 dev->txs_since_cs);
+		bcm4360_txpwr_log(dev, "before channel change");
+		dev->txs_since_cs = 0;
 	}
 	err = bcm4360_set_channel(dev, cs);
 	if (err)

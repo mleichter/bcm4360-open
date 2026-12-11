@@ -70,7 +70,7 @@ Little-endian 16-bit fields unless noted. Everything not listed is 0.
 |---|---|
 | `0x00` | 0 |
 | `0x02` | MAC TX control (below) |
-| `0x04` | `0x0002` for a frame sent at a fixed rate with one rate entry (wl's path for management frames and any frame with an explicitly set rate); bit 2 is added for VHT rates |
+| `0x04` | bit 1: fixed rate, one rate entry (wl: management frames, EAPOL and any frame with an explicitly set rate); 0 for frames whose rates come from rate selection, which carry two rate entries (four with a microcode feature wl checks); bit 2 is added for VHT rates |
 | `0x06` | chanspec the frame is sent on (the current one) |
 | `0x08` | byte: length of the 802.11 MAC header: control frames 16, management 24, data 24 (30 with four addresses), +2 for QoS data |
 | `0x0a` | frame length including the 4-byte FCS |
@@ -99,7 +99,10 @@ Rate entry (offsets relative to the entry):
 | `+0x04` | PHY TX control 2 |
 | `+0x06` | PLCP header, 6 bytes (below) |
 | `+0x0e` | rate in units of 500 kbit/s |
-| `+0x10` | entry flags: bit 5 = last entry used; bits for RTS/CTS protection (0 without protection) |
+| `+0x10` | entry flags: bit 5 = last entry used (set on the last entry only); bits for RTS/CTS protection (0 without protection) |
+
+Entry 1 is wl's fallback for the retries after those at entry 0. The
+open driver repeats entry 0 there (no fallback rate yet).
 
 ## PHY TX control words (AC-PHY)
 
@@ -154,13 +157,24 @@ Package 1:
 | 0 | 0 | valid |
 | 0 | 2, 3 | status flags (wl's meaning not determined) |
 | 0 | 4–7 | suppression reason (0 = not suppressed) |
-| 0 | 8–14, 15 | acknowledgement (inferred): wl treats the frame as acknowledged if the 7-bit field is greater than 1 or bit 15 is set |
+| 0 | 8–14 | number of frames (MPDUs) the status covers: 1 for a single frame, more for an aggregate |
+| 0 | 15 | a response (acknowledgement or block acknowledgement) was received; wl treats the frame as acknowledged if bits 8–14 are greater than 1 or bit 15 is set |
 | 0 | 16–31 | frame ID from TX header `0x0c` |
-| 1 | 0–15, 16–23 | further values (wl copies them; meaning todo) |
-| 2, 3 | bytes | transmit attempts per rate entry: the sum of bytes 0 and 2 of words 2 and 3 is the total number of transmissions |
+| 1 | 0–15, 16–23 | further values (wl copies them; bits 0–15 count up per frame, inferred: the sequence number the hardware assigned) |
+| 2, 3 | halves | one 16-bit half per rate entry: word 2 bits 0–15 entry 0, bits 16–31 entry 1, word 3 entries 2 and 3. In each half byte 0 = transmissions with that entry, byte 1 = frames that succeeded with it (for an aggregate: MPDUs sent and acknowledged) |
 
-Package 2: word 0 bit 0 = valid, bits 16–23 and 24–31 two further values;
-words 1–3 copied by wl.
+For a header with one rate entry (`0x04` bit 1) the microcode reports an
+acknowledged frame as `0x00010001` in word 2: one transmission at entry 0,
+and a 1 in the second half that is not a transmission (wl's fixed-rate
+frames show the same pattern in the trace; wl's own sum counts it as a
+retry). The success byte stays 0. With two entries an acknowledged first
+transmission reads `0x00000101`, one retry `0x00000102`.
+
+Package 2: word 0 bit 0 = valid, bits 16–23 RTS transmissions, bits 24–31
+responses to them (inferred: wl compares the first with its RTS retry
+limit when the entry requests RTS); words 1–3 copied by wl. Word 3 bits
+0–15 are small for frames without acknowledgement (5–6) and larger
+(about 0x90–0x230) for acknowledged ones; meaning todo.
 
 Observed (scan, broadcast probe request in FIFO 3, frame ID 3): package 1
 `0x00030103 0x00000001 0x00000001 0x00000000`, package 2 `0x00000001 0 0
@@ -222,3 +236,9 @@ per step, one core, 6 Mbit/s OFDM on 5 GHz and 1 Mbit/s CCK on 2.4 GHz:
   56 index steps more, consistent with about 0.5 dB per index step
   (inferred). Transmission on 2.4 GHz works; the 2.4 GHz gain table is
   not unusually weak.
+
+Station session (2026-12-11, 5 GHz, 100 pings, open driver with two rate
+entries for data frames): 693 of 700 statuses `0x00000101`, 4
+`0x00000102` (one retry each), 3 management frames with one entry
+`0x00010001`. With one entry for all frames (previous run) every
+acknowledged frame read `0x00010001`.

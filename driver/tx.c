@@ -36,6 +36,7 @@
 #define TXH_FRAMEID	0x0c
 #define TXH_SEQ		0x0e
 #define TXH_RATE0	0x14
+#define TXH_RATE_LEN	20
 #define  TXR_CTL0	0x00
 #define  TXR_CTL1	0x02
 #define  TXR_CTL2	0x04
@@ -124,7 +125,7 @@ static u8 mac_hdr_len(u16 fc)
 
 static int build_txh(struct bcm4360_dev *dev, u8 *h, const u8 *frame,
 		     unsigned int len, unsigned int fifo, unsigned int slot,
-		     u8 rate, bool ack)
+		     u8 rate, bool ack, unsigned int nent)
 {
 	u16 fc = get_unaligned_le16(frame);
 	u16 cs = dev->chanspec, macctl = TXH_FIRST_FRAG;
@@ -159,6 +160,15 @@ static int build_txh(struct bcm4360_dev *dev, u8 *h, const u8 *frame,
 	put_unaligned_le16((cs >> 8) & 7, r + TXR_CTL1);
 	put_unaligned_le16(idx, r + TXR_CTL2);
 	put_unaligned_le16(rate, r + TXR_RATE);
+	/*
+	 * tx.md "Rate entries": wl's rate-selected frames carry two entries
+	 * and 0 at 0x04; entry 1 repeats entry 0 (no fallback rate yet).
+	 */
+	if (nent >= 2) {
+		memcpy(r + TXH_RATE_LEN, r, TXH_RATE_LEN);
+		put_unaligned_le16(0, h + TXH_FIXED);
+		r += TXH_RATE_LEN;
+	}
 	put_unaligned_le16(TXR_LAST, r + TXR_FLAGS);
 	return 0;
 }
@@ -210,7 +220,8 @@ bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo)
  * by bcm4360_tx_status(). Caller holds tx_lock.
  */
 int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
-		     const u8 *frame, unsigned int len, u8 rate, bool ack)
+		     const u8 *frame, unsigned int len, u8 rate, bool ack,
+		     unsigned int nent)
 {
 	struct bcm4360_txq *q = &dev->txq[fifo];
 	unsigned int slot = q->wr;
@@ -225,7 +236,8 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 	/* tx.md "Offload header": short form */
 	b[0] = 0x02;
 	b[1] = b[2] = b[3] = 0;
-	err = build_txh(dev, b + TOE_LEN, frame, len, fifo, slot, rate, ack);
+	err = build_txh(dev, b + TOE_LEN, frame, len, fifo, slot, rate, ack,
+			nent);
 	if (err)
 		return err;
 	memcpy(b + TX_PREFIX, frame, len);
@@ -236,6 +248,7 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 	d[2] = cpu_to_le32(lower_32_bits(q->buf_dma[slot]));
 	d[3] = cpu_to_le32(DMA_ADDR_HI_PCIE);
 	q->skb[slot] = cookie;
+	q->nent[slot] = nent >= 2 ? 2 : 1;
 	q->wr = (slot + 1) % BCM4360_TX_SLOTS;
 	wmb();	/* buffer and descriptor before the pointer */
 	d11_write32(dev, D11_DMA_TX(fifo) + DMA_TXPTR,
@@ -248,17 +261,20 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
  * frames they name. Returns the number processed. Caller holds tx_lock.
  */
 /* debug: how often each attempt-count pattern (words 2, 3) occurs */
-static void txs_hist_add(struct bcm4360_dev *dev, u32 w2, u32 w3, bool acked)
+static void txs_hist_add(struct bcm4360_dev *dev, u32 w2, u32 w3, u32 w4,
+			 bool acked)
 {
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(dev->txs_hist); i++) {
 		typeof(dev->txs_hist[0]) *h = &dev->txs_hist[i];
 
-		if (h->n && (h->w2 != w2 || h->w3 != w3 || h->acked != acked))
+		if (h->n && (h->w2 != w2 || h->w3 != w3 || h->w4 != w4 ||
+			     h->acked != acked))
 			continue;
 		h->w2 = w2;
 		h->w3 = w3;
+		h->w4 = w4;
 		h->acked = acked;
 		h->n++;
 		return;
@@ -270,8 +286,9 @@ void bcm4360_txs_hist_log(struct bcm4360_dev *dev)
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(dev->txs_hist) && dev->txs_hist[i].n; i++)
-		dev_info(&dev->pdev->dev, "tx status words 2/3 %08x %08x %s: %u\n",
+		dev_info(&dev->pdev->dev, "tx status words 2/3 %08x %08x pkg2 %08x %s: %u\n",
 			 dev->txs_hist[i].w2, dev->txs_hist[i].w3,
+			 dev->txs_hist[i].w4,
 			 dev->txs_hist[i].acked ? "acked" : "not acked",
 			 dev->txs_hist[i].n);
 	memset(dev->txs_hist, 0, sizeof(dev->txs_hist));
@@ -306,9 +323,7 @@ int bcm4360_tx_status(struct bcm4360_dev *dev,
 		s.frameid = w[0] >> 16;
 		s.supr = (w[0] >> 4) & 0xf;
 		s.acked = ((w[0] >> 8) & 0x7f) > 1 || (w[0] & BIT(15));
-		s.attempts = (w[2] & 0xff) + ((w[2] >> 16) & 0xff) +
-			     (w[3] & 0xff) + ((w[3] >> 16) & 0xff);
-		txs_hist_add(dev, w[2], w[3], s.acked);
+		txs_hist_add(dev, w[2], w[3], w[4], s.acked);
 
 		fifo = s.frameid & 7;
 		slot = (s.frameid >> 9) & 0x3f;
@@ -319,6 +334,16 @@ int bcm4360_tx_status(struct bcm4360_dev *dev,
 			continue;
 		}
 		q = &dev->txq[fifo];
+		/*
+		 * tx.md "TX status": byte 0 of each half of words 2/3 counts
+		 * the transmissions with that rate entry. A single-entry
+		 * header reports an acknowledged frame with a 1 in the second
+		 * half, which is no transmission: count entry 0 only.
+		 */
+		s.attempts = w[2] & 0xff;
+		if (q->nent[slot] >= 2)
+			s.attempts += ((w[2] >> 16) & 0xff) + (w[3] & 0xff) +
+				      ((w[3] >> 16) & 0xff);
 		/* frames complete in order: everything before slot is done too */
 		while (q->rd != q->wr) {
 			unsigned int r = q->rd;

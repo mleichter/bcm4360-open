@@ -106,6 +106,12 @@ After transmissions: `PHY[0x640]`+ bit 15 set → bits 8–14 hold the
 current gain index; `PHY[0x642]`+ bit 8 set → bits 0–7 hold the estimated
 output power of the core in qdBm (signed).
 
+A channel set clears both valid bits; they are set again by the next
+transmission. Read after a channel set without transmissions (for
+example when the interface goes down, which follows a channel change),
+the readback is invalid. Observed in a station session on channel 44
+after 699 frames: index 41/25/39, estimated 47/48/48 qdBm.
+
 ## Verification
 
 Estimated-power tables of wl's first channel set (channel 1): the formula reproduces all 128 entries of each table with
