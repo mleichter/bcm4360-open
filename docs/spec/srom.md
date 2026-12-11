@@ -37,6 +37,8 @@ uses the default given.
 | subvendor | `0x003` | `0xffff` | |
 | boardrev | `0x041` | `0xffff` | |
 | boardflags | `0x042`, `0x043` | 32 bit | see below |
+| ledbh0, ledbh1 | `0x04d` | `0x00ff`, `0xff00` | LED behaviour of GPIO 0, 1 (bit 7 = active low) |
+| ledbh2, ledbh3 | `0x04e` | `0x00ff`, `0xff00` | LED behaviour of GPIO 2, 3 |
 | boardflags2 | `0x044`, `0x045` | 32 bit | see below |
 | boardflags3 | `0x046`, `0x047` | 32 bit | see below |
 | MAC address | `0x048`–`0x04a` | 3 words | |

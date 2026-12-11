@@ -28,6 +28,10 @@ static int txcore = 1;
 module_param(txcore, int, 0644);
 MODULE_PARM_DESC(txcore, "mask of transmit cores, 1-7 (default 1 = core 0)");
 
+static int gpioout;
+module_param(gpioout, int, 0444);
+MODULE_PARM_DESC(gpioout, "ChipCommon GPIO output bits set at interface up (experiment; wl sets 0x6)");
+
 #define BCM4360_IRQS		(IRQ_DMA | IRQ_TXSTATUS)
 
 #define PCI_INT_MASK		0x94	/* rx.md "Host interrupt routing" */
@@ -274,6 +278,16 @@ static int bcm4360_op_start(struct ieee80211_hw *hw)
 
 		bcm4360_tx_power_fixed(dev, idx);
 		dev_info(&dev->pdev->dev, "transmit enabled, fixed TX gain index %u\n", idx);
+	}
+	if (gpioout) {
+		u32 cc = dev->cc->base, o, e;
+
+		o = bcm4360_read32(dev, cc + BCMA_CC_GPIOOUT);
+		e = bcm4360_read32(dev, cc + BCMA_CC_GPIOOUTEN);
+		bcm4360_write32(dev, cc + BCMA_CC_GPIOOUT, o | (gpioout & 0xffff));
+		dev_info(&dev->pdev->dev, "gpio out %08x -> %08x, out enable %08x, control %08x\n",
+			 o, bcm4360_read32(dev, cc + BCMA_CC_GPIOOUT), e,
+			 bcm4360_read32(dev, cc + BCMA_CC_GPIOCTL));
 	}
 	spin_lock_bh(&dev->tx_lock);
 	bcm4360_tx_status(dev, tx_done);	/* drop stale entries */

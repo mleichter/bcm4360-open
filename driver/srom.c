@@ -58,6 +58,10 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 	s->boardflags = w[0x042] | (u32)w[0x043] << 16;
 	s->boardflags2 = w[0x044] | (u32)w[0x045] << 16;
 	s->boardflags3 = w[0x046] | (u32)w[0x047] << 16;
+	s->ledbh[0] = w[0x04d] & 0xff;
+	s->ledbh[1] = w[0x04d] >> 8;
+	s->ledbh[2] = w[0x04e] & 0xff;
+	s->ledbh[3] = w[0x04e] >> 8;
 	s->txchain = fld(w, 0x054, 0x000f);
 	s->rxchain = fld(w, 0x054, 0x00f0);
 	s->epagain2g = fld(w, 0x055, 0x000e);
@@ -92,9 +96,10 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 
 	/* No MAC address or country code in the log (privacy). */
 	dev_info(&dev->pdev->dev,
-		 "sprom rev 11 crc ok: boardtype %04x subvendor %04x boardrev %04x flags %08x/%08x/%08x chains tx %x rx %x\n",
+		 "sprom rev 11 crc ok: boardtype %04x subvendor %04x boardrev %04x flags %08x/%08x/%08x chains tx %x rx %x ledbh %02x %02x %02x %02x\n",
 		 s->boardtype, s->subvendor, s->boardrev, s->boardflags,
-		 s->boardflags2, s->boardflags3, s->txchain, s->rxchain);
+		 s->boardflags2, s->boardflags3, s->txchain, s->rxchain,
+		 s->ledbh[0], s->ledbh[1], s->ledbh[2], s->ledbh[3]);
 	dev_info(&dev->pdev->dev,
 		 "sprom (deduced): femctrl %u (2) sub %u (1) pdgain2g %u (16) epagain2g %u rpcal2g %04x (137c) rx2g elna %u/%u/%u (4/3/4) triso %u/%u/%u (7/6/7) byp %u/%u/%u (1/1/1) extlna2g bf %u (1) bf2 %u radioflag bf %u (0) rxgainerr2g %04x\n",
 		 s->femctrl, s->boardflags3 & 7, s->pdgain2g, s->epagain2g, s->rpcal2g,

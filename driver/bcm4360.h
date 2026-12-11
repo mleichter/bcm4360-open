@@ -188,6 +188,7 @@ struct bcm4360_srom {
 	u16 boardtype, subvendor, boardrev;
 	u32 boardflags, boardflags2, boardflags3;
 	u8 txchain, rxchain;
+	u8 ledbh[4];		/* LED behaviour per GPIO 0-3 (srom.md) */
 	u8 epagain2g, pdgain2g, femctrl, epagain5g, pdgain5g;
 	u16 rpcal2g, rpcal5g[4];
 	u16 rxgainerr2g;
