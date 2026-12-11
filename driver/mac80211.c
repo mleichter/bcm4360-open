@@ -18,7 +18,7 @@ MODULE_PARM_DESC(tx, "allow transmitting (stage 16; default off: frames are drop
 
 static int txidx = 127;
 module_param(txidx, int, 0644);
-MODULE_PARM_DESC(txidx, "fixed TX gain index 64-127, higher = lower power (applied at interface up)");
+MODULE_PARM_DESC(txidx, "fixed TX gain index 20-127, higher = lower power (applied at interface up; wl starts its power control at 20)");
 
 static int txrate;
 module_param(txrate, int, 0644);
@@ -278,7 +278,7 @@ static int bcm4360_op_start(struct ieee80211_hw *hw)
 	if (err)
 		return err;
 	if (tx) {
-		u8 idx = clamp(txidx, 64, 127);
+		u8 idx = clamp(txidx, 20, 127);
 
 		bcm4360_tx_power_fixed(dev, idx);
 		dev_info(&dev->pdev->dev, "transmit enabled, fixed TX gain index %u\n", idx);

@@ -5,7 +5,8 @@
 # CORES="1 2 4" repeats each step for these transmit core masks.
 # Usage (as root): [TXARGS="txrate=12"] [CORES="1 2 4"] tools/txtest.sh LOGDIR "CHANNELS" "INDICES" [COUNT]
 #   e.g. tools/txtest.sh ~/logs "1 44" "127 112 96 80" 20
-# Higher index = lower power; the driver accepts 64-127. Transmits only on
+# Higher index = lower power; the driver accepts 20-127. Give indices from
+# weak to strong: the test stops after the first step that gets responses. Transmits only on
 # 2.4 GHz channels 1-11 and 5 GHz channels 36-48. Only counts are printed.
 set -u
 LOGDIR=${1:?log dir}
@@ -57,7 +58,9 @@ for ch in $CHANNELS; do
     if iw dev $MON set channel "$ch"; then
       for c in ${CORES:-1}; do
         echo "$c" > /sys/module/bcm4360/parameters/txcore
-        python3 -I "$HERE/tools/txprobe.py" $MON "$ch" "$COUNT" | sed "s/^/channel $ch, index $idx, cores $c: /"
+        out=$(python3 -I "$HERE/tools/txprobe.py" $MON "$ch" "$COUNT")
+        echo "channel $ch, index $idx, cores $c: $out"
+        [[ $out == *": 0 probe responses"* ]] || continue 3
       done
     else
       echo "channel $ch: set channel failed"

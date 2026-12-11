@@ -182,7 +182,8 @@ its fixed-index test mode:
 
 Higher indices mean lower gain: in both TX gain tables (2.4 and 5 GHz) the
 gain fields and the baseband multiplier fall monotonically towards index
-127. wl starts at index 64 with power control on. A channel set must keep
+127. With power control on, wl's first transmission on channel 1 (a scan
+probe request) uses base index 20 (`PHY[0x644]` = `0x14`; trace). A channel set must keep
 power control off in this mode (step 5.15 restores it otherwise).
 
 ## Verification
@@ -201,5 +202,7 @@ per step, one core, 6 Mbit/s OFDM on 5 GHz and 1 Mbit/s CCK on 2.4 GHz:
 - Channel 1: no response at indices 64–127, neither at 1 Mbit/s CCK nor
   at 6 Mbit/s OFDM, although access points are received there at up to
   −48 dBm. TX status is the same as on 5 GHz (one transmission per frame),
-  so the frames leave the MAC; the 2.4 GHz RF path is open. All tests so
-  far used core 0 only.
+  so the frames leave the MAC. Not the cause: transmit core (masks 1, 2,
+  4, 7 at index 64), ChipCommon GPIO 0–2 in wl's state (outputs `0xa7`,
+  pins 1 and 2 high). Remaining candidate: output power (wl transmits
+  with power control from base index 20).
