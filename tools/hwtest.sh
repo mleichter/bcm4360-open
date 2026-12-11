@@ -13,6 +13,7 @@ LOG=$LOGDIR/hwtest-$(date +%Y%m%d-%H%M%S)-${PARAMS// /_}.log
 
 [[ $EUID -eq 0 ]] || { echo "run as root"; exit 1; }
 [[ -f $KO ]] || { echo "build first: make -C driver"; exit 1; }
+[[ -d $LOGDIR ]] || { echo "no such log directory: $LOGDIR"; exit 1; }
 
 restore() {
   rmmod bcm4360 2>/dev/null

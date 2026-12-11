@@ -929,9 +929,12 @@ The new chanspec then goes to shared memory byte `0xa0`, followed by the
 PHY channel set. At init, wl's order is: bring-up, first channel set,
 interference mitigation, then steps 4–10.
 
-Verified on hardware (band change channel 2 → 36, 20 MHz, compared write
-by write with wl's change channel 13 → 36, before steps 2–10 existed):
-2302 of 2352 writes equal. The rest: steps 2–10; repeated or byte-wise
+Verified on hardware (2026-12-11; band change channel 2 → 36, 20 MHz,
+compared write by write with wl's change channel 13 → 36 from the G-mode
+bit on): 2402 of 2483 writes equal. The rest: the host-flag bits wl sets at
+runtime (see above); wl's interrupt-mask save/restore and HT-clock request
+around the sequence (the driver keeps the HT clock forced from bring-up);
+the unchanged OFDM rate-table rewrites of step 7; repeated or byte-wise
 writes of the same values; and `PHY[0x070]` / the TX power indices at
 `0x644`, which are wl's runtime power-control state.
 
