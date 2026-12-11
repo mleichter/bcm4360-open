@@ -26,6 +26,7 @@
 
 /* tx.md "TX header" */
 #define TXH_MACCTL	0x02
+#define  TXH_AMPDU	BIT(6)
 #define  TXH_EXPECT_ACK	BIT(7)
 #define  TXH_HW_SEQ	BIT(11)
 #define  TXH_FIRST_FRAG	BIT(14)
@@ -37,6 +38,10 @@
 #define TXH_SEQ		0x0e
 #define TXH_RATE0	0x14
 #define TXH_RATE_LEN	20
+#define TXH_AMPDU_MAX	0x66	/* ampdu.md "Marking a frame" */
+#define TXH_AMPDU_DENS	0x68
+#define TXH_AMPDU_WIN	0x6a
+#define TOE_EPOCH	BIT(1)	/* offload header byte 2 */
 #define  TXR_CTL0	0x00
 #define  TXR_CTL1	0x02
 #define  TXR_CTL2	0x04
@@ -271,7 +276,8 @@ bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo)
  */
 int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 		     const u8 *frame, unsigned int len, const u8 *rates,
-		     unsigned int nent, bool ack, unsigned int prot, u16 dur)
+		     unsigned int nent, bool ack, unsigned int prot, u16 dur,
+		     const struct bcm4360_txba *ba, u8 tid)
 {
 	struct bcm4360_txq *q = &dev->txq[fifo];
 	unsigned int slot = q->wr;
@@ -292,6 +298,23 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 			ack, prot);
 	if (err)
 		return err;
+	q->ampdu[slot] = ba && ba->win;
+	if (q->ampdu[slot]) {	/* ampdu.md "Marking a frame", "Epoch" */
+		u8 *h = b + TOE_LEN;
+
+		if (q->agg.valid && (q->agg.tid != tid || q->agg.rate != rates[0]))
+			q->agg.epoch = !q->agg.epoch;
+		q->agg.valid = true;
+		q->agg.tid = tid;
+		q->agg.rate = rates[0];
+		if (q->agg.epoch)
+			b[2] |= TOE_EPOCH;
+		put_unaligned_le16(get_unaligned_le16(h + TXH_MACCTL) | TXH_AMPDU,
+				   h + TXH_MACCTL);
+		h[TXH_AMPDU_MAX] = h[TXH_AMPDU_MAX + 1] = ba->max;
+		put_unaligned_le16(0x1520 | ba->density, h + TXH_AMPDU_DENS);
+		h[TXH_AMPDU_WIN] = ba->win - 1;
+	}
 	memcpy(b + TX_PREFIX, frame, len);
 	if (dur)	/* tx.md "HT rates": duration field */
 		put_unaligned_le16(dur, b + TX_PREFIX + 2);
@@ -363,6 +386,13 @@ void bcm4360_txs_hist_log(struct bcm4360_dev *dev)
 {
 	int i, b;
 
+	if (dev->agg_hist[0] + dev->agg_hist[1] + dev->agg_hist[2] +
+	    dev->agg_hist[3] + dev->agg_hist[4])
+		dev_info(&dev->pdev->dev, "tx aggregates of 1/2-3/4-7/8-15/16+ MPDUs: %u/%u/%u/%u/%u\n",
+			 dev->agg_hist[0], dev->agg_hist[1], dev->agg_hist[2],
+			 dev->agg_hist[3], dev->agg_hist[4]);
+	memset(dev->agg_hist, 0, sizeof(dev->agg_hist));
+
 	for (b = 0; b < 2; b++) {
 		typeof(dev->txd[0]) *t = &dev->txd[b];
 
@@ -399,6 +429,43 @@ void bcm4360_txs_hist_log(struct bcm4360_dev *dev)
 			 dev->txs_hist[i].acked ? "acked" : "not acked",
 			 dev->txs_hist[i].n);
 	memset(dev->txs_hist, 0, sizeof(dev->txs_hist));
+}
+
+/*
+ * ampdu.md "Status": the status covers the next N frames of the FIFO,
+ * starting at q->rd; package 2 words 1 and 2 hold the acknowledgement
+ * bitmap.
+ */
+static void ampdu_status(struct bcm4360_dev *dev, struct bcm4360_txq *q,
+			 struct bcm4360_txs *s, const u32 *w,
+			 void (*done)(struct bcm4360_dev *dev, void *cookie,
+				      const struct bcm4360_txs *s))
+{
+	u64 bm = w[5] | (u64)w[6] << 32;
+	unsigned int n = (w[0] >> 8) & 0x7f, i;
+
+	if (!n)		/* not sent at all (e.g. suppressed) */
+		n = 1;
+	dev->agg_hist[n < 2 ? 0 : n < 4 ? 1 : n < 8 ? 2 : n < 16 ? 3 : 4]++;
+	s->ampdu = true;
+	/*
+	 * The per-entry counts are MPDUs here; rate control wants
+	 * transmissions of the aggregate: count an entry once if used.
+	 */
+	s->count[0] = !!s->count[0];
+	s->count[1] = !!s->count[1];
+	s->attempts = s->count[0] + s->count[1];
+	for (i = 0; i < n && q->rd != q->wr; i++) {
+		unsigned int r = q->rd;
+		void *c = q->skb[r];
+
+		q->skb[r] = NULL;
+		q->rd = (r + 1) % BCM4360_TX_SLOTS;
+		s->acked = i < 64 && (bm & BIT_ULL(i));
+		s->ampdu_len = i ? 0 : n;
+		s->ampdu_ack = i ? 0 : hweight64(bm & GENMASK_ULL(min(n, 64U) - 1, 0));
+		done(dev, c, s);
+	}
 }
 
 int bcm4360_tx_status(struct bcm4360_dev *dev,
@@ -462,20 +529,31 @@ int bcm4360_tx_status(struct bcm4360_dev *dev,
 		s.count[0] = w[2] & 0xff;
 		s.count[1] = q->nent[slot] >= 2 ? (w[2] >> 16) & 0xff : 0;
 		s.attempts = s.count[0] + s.count[1];
+		s.ampdu = false;
+		s.ampdu_len = s.ampdu_ack = 0;
 		rate_hist_add(dev, q->rate[slot][0], q->rate[slot][1], &s);
 		/* frames complete in order: everything before slot is done too */
 		while (q->rd != q->wr) {
 			unsigned int r = q->rd;
 			void *c = q->skb[r];
 
+			if (r == slot)
+				break;
 			q->skb[r] = NULL;
 			q->rd = (r + 1) % BCM4360_TX_SLOTS;
-			if (r == slot) {
-				done(dev, c, &s);
-				break;
-			}
 			done(dev, c, NULL);
 		}
+		if (q->rd == q->wr)
+			continue;
+		if (!q->ampdu[slot]) {
+			void *c = q->skb[slot];
+
+			q->skb[slot] = NULL;
+			q->rd = (slot + 1) % BCM4360_TX_SLOTS;
+			done(dev, c, &s);
+			continue;
+		}
+		ampdu_status(dev, q, &s, w, done);
 	}
 	return n;
 }

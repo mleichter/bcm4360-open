@@ -242,6 +242,11 @@ struct bcm4360_txq {
 	dma_addr_t buf_dma[BCM4360_TX_SLOTS];
 	void *skb[BCM4360_TX_SLOTS];
 	u8 nent[BCM4360_TX_SLOTS];	/* rate entries in the TX header */
+	bool ampdu[BCM4360_TX_SLOTS];	/* A-MPDU member (ampdu.md) */
+	struct {			/* ampdu.md "Epoch": last member */
+		bool valid, epoch;
+		u8 tid, rate;
+	} agg;
 	u8 rate[BCM4360_TX_SLOTS][2];	/* debug: their rates */
 	ktime_t qtime[BCM4360_TX_SLOTS];	/* debug: when queued */
 	unsigned int wr, rd;	/* next slot to fill / oldest pending */
@@ -253,6 +258,9 @@ struct bcm4360_txs {		/* decoded TX status (tx.md) */
 	bool acked;
 	unsigned int attempts;
 	u8 count[2];		/* transmissions per rate entry */
+	/* ampdu.md "Status": set for each MPDU of an aggregate */
+	bool ampdu;
+	u8 ampdu_len, ampdu_ack;	/* first MPDU only, 0 for the others */
 };
 
 struct bcm4360_dev {
@@ -277,6 +285,10 @@ struct bcm4360_dev {
 	struct ieee80211_vif *sta_vif;	/* station interface, if any */
 	u32 rx_filter;			/* MAC control filter bits (station.md) */
 	unsigned int rx_ft[4];		/* debug: received frames per format (rx.md) */
+	struct bcm4360_txba {		/* ampdu.md "Transmit", per TID; win 0 = none */
+		u8 win, max, density;
+	} txba[16];			/* IEEE80211_NUM_TIDS */
+	unsigned int agg_hist[5];	/* debug: aggregates of 1/2-3/4-7/8-15/16+ MPDUs */
 	struct {			/* debug (rxdbg): aggregation clues */
 		unsigned int ht_data, same_t, bar, ba;
 		u16 last_t;
@@ -378,7 +390,8 @@ int bcm4360_tx_ring_start(struct bcm4360_dev *dev, unsigned int fifo);
 bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo);
 int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 		     const u8 *frame, unsigned int len, const u8 *rates,
-		     unsigned int nent, bool ack, unsigned int prot, u16 dur);
+		     unsigned int nent, bool ack, unsigned int prot, u16 dur,
+		     const struct bcm4360_txba *ba, u8 tid);
 /* rate codes of bcm4360_tx_queue() @rates: legacy rate in 500 kbit/s, or */
 #define BCM4360_RATE_HT		0x80	/* | MCS 0-7: HT, 20 MHz, long GI (tx.md "HT rates") */
 /* bcm4360_tx_queue() @prot: protection rate in 500 kbit/s, 0 for none */

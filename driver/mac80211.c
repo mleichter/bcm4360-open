@@ -48,6 +48,10 @@ static bool rxba = true;
 module_param(rxba, bool, 0644);
 MODULE_PARM_DESC(rxba, "With ht=1: accept receive block-ack sessions (A-MPDU from the peer)");
 
+static bool txba = true;
+module_param(txba, bool, 0644);
+MODULE_PARM_DESC(txba, "With ht=1: start transmit block-ack sessions and send A-MPDUs");
+
 static bool rxdbg;
 module_param(rxdbg, bool, 0444);
 MODULE_PARM_DESC(rxdbg, "Debug: keep control frames, count aggregation clues in received frames");
@@ -322,6 +326,18 @@ static void tx_done(struct bcm4360_dev *dev, void *cookie,
 		}
 		if (s->acked && !(info->flags & IEEE80211_TX_CTL_NO_ACK))
 			info->flags |= IEEE80211_TX_STAT_ACK;
+		/*
+		 * ampdu.md "Status": rate control takes the aggregate's
+		 * result from its first MPDU; mac80211 sends block-ack
+		 * requests for the unacknowledged ones.
+		 */
+		if (s->ampdu && s->ampdu_len) {
+			info->flags |= IEEE80211_TX_STAT_AMPDU;
+			info->status.ampdu_len = s->ampdu_len;
+			info->status.ampdu_ack_len = s->ampdu_ack;
+			if (!s->ampdu_ack)
+				info->flags |= IEEE80211_TX_STAT_AMPDU_NO_BACK;
+		}
 	}
 	ieee80211_tx_status_irqsafe(dev->hw, skb);
 }
@@ -377,7 +393,7 @@ static int chain_rate(struct ieee80211_hw *hw, struct ieee80211_tx_info *info,
  * mac80211 leaves the field 0 for HT rates.
  */
 static u16 ht_duration(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
-		       enum nl80211_band band, u8 mcs)
+		       enum nl80211_band band, u8 mcs, unsigned int resp_len)
 {
 	static const u8 ref[8] = { 12, 24, 36, 48, 72, 96, 108, 108 };
 	struct ieee80211_supported_band *sb = hw->wiphy->bands[band];
@@ -397,9 +413,9 @@ static u16 ht_duration(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 		for (i = 0; i < sb->n_bitrates; i++)
 			if (sb->bitrates[i].bitrate == 60)
 				best = &sb->bitrates[i];
-	/* includes SIFS; 10 bytes + FCS = the 14-byte ACK */
-	return le16_to_cpu(ieee80211_generic_frame_duration(hw, vif, band, 10,
-							    best));
+	/* includes SIFS and the FCS: 10 for the ACK, 28 for a block ack */
+	return le16_to_cpu(ieee80211_generic_frame_duration(hw, vif, band,
+							    resp_len, best));
 }
 
 static void bcm4360_op_tx(struct ieee80211_hw *hw,
@@ -414,6 +430,8 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	bool ack;
 	u8 rates[2];
 	unsigned int nent, prot = 0;
+	const struct bcm4360_txba *ba = NULL;
+	u8 tid = 0;
 	u16 dur = 0;
 	int err, i;
 
@@ -479,12 +497,30 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 					BCM4360_PROT_CTS_SELF);
 		}
 	}
+	/*
+	 * ampdu.md "Marking a frame": QoS data of a session at an HT rate;
+	 * otherwise sent alone, and rate control is told so.
+	 */
+	if (info->flags & IEEE80211_TX_CTL_AMPDU) {
+		if (ack && (rates[0] & BCM4360_RATE_HT) &&
+		    ieee80211_is_data_qos(h->frame_control)) {
+			tid = ieee80211_get_tid(h);
+			ba = &dev->txba[tid];
+		} else {
+			info->flags &= ~IEEE80211_TX_CTL_AMPDU;
+		}
+	}
 	if (ack && (rates[0] & BCM4360_RATE_HT))
-		dur = ht_duration(hw, info->control.vif, info->band, rates[0]);
+		dur = ht_duration(hw, info->control.vif, info->band, rates[0],
+				  ba ? 28 : 10);
 	spin_lock_bh(&dev->tx_lock);
 	dev->tx_cores = clamp(READ_ONCE(txcore), 1, 7);
+	if (ba && !ba->win) {	/* session ended meanwhile */
+		ba = NULL;
+		info->flags &= ~IEEE80211_TX_CTL_AMPDU;
+	}
 	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len, rates,
-			       nent, ack, prot, dur);
+			       nent, ack, prot, dur, ba, tid);
 	if (!err && bcm4360_tx_full(dev, fifo))
 		ieee80211_stop_queues(hw);
 	spin_unlock_bh(&dev->tx_lock);
@@ -622,6 +658,9 @@ static void bcm4360_op_remove_interface(struct ieee80211_hw *hw,
 	bcm4360_set_peer(dev, zero);
 	bcm4360_set_own_addr(dev, zero);
 	dev->sta_vif = NULL;
+	spin_lock_bh(&dev->tx_lock);
+	memset(dev->txba, 0, sizeof(dev->txba));
+	spin_unlock_bh(&dev->tx_lock);
 }
 
 static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
@@ -667,20 +706,52 @@ static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
 
 /*
  * ampdu.md "Receive": accepting a session needs nothing from the hardware
- * (the microcode sends the block acks; mac80211 reorders). No transmit
- * aggregation yet.
+ * (the microcode sends the block acks; mac80211 reorders). "Transmit":
+ * the microcode aggregates marked frames; nothing to set up either.
  */
 static int bcm4360_op_ampdu_action(struct ieee80211_hw *hw,
 				   struct ieee80211_vif *vif,
 				   struct ieee80211_ampdu_params *params)
 {
+	struct bcm4360_dev *dev = hw_dev(hw);
+	struct ieee80211_sta *sta = params->sta;
+	struct bcm4360_txba *ba = &dev->txba[params->tid];
+	const struct ieee80211_sta_ht_cap *hc = &sta->deflink.ht_cap;
+
 	switch (params->action) {
+	case IEEE80211_AMPDU_TX_START:
+		if (!READ_ONCE(txba))
+			return -EOPNOTSUPP;
+		return IEEE80211_AMPDU_TX_START_IMMEDIATE;
+	case IEEE80211_AMPDU_TX_OPERATIONAL:
+		/* ampdu.md "Marking a frame": wl's limits for this MAC */
+		spin_lock_bh(&dev->tx_lock);
+		ba->win = clamp_t(u16, params->buf_size, 1, 64);
+		ba->max = min_t(u8, ba->win, hc->mcs.rx_mask[2] ? 64 :
+					     hc->mcs.rx_mask[1] ? 48 : 32);
+		ba->density = max_t(u8, hc->ampdu_density, 5);
+		spin_unlock_bh(&dev->tx_lock);
+		dev_info(&dev->pdev->dev, "tx block ack session started, tid %u, window %u, max %u, density %u\n",
+			 params->tid, ba->win, ba->max, ba->density);
+		return 0;
+	case IEEE80211_AMPDU_TX_STOP_CONT:
+	case IEEE80211_AMPDU_TX_STOP_FLUSH:
+	case IEEE80211_AMPDU_TX_STOP_FLUSH_CONT:
+		spin_lock_bh(&dev->tx_lock);
+		ba->win = 0;
+		spin_unlock_bh(&dev->tx_lock);
+		dev_info(&dev->pdev->dev, "tx block ack session stopped, tid %u\n",
+			 params->tid);
+		if (params->action == IEEE80211_AMPDU_TX_STOP_CONT)
+			ieee80211_stop_tx_ba_cb_irqsafe(vif, sta->addr,
+							params->tid);
+		return 0;
 	case IEEE80211_AMPDU_RX_START:
 		if (!READ_ONCE(rxba))
 			return -EOPNOTSUPP;
 		fallthrough;
 	case IEEE80211_AMPDU_RX_STOP:
-		dev_info(&hw_dev(hw)->pdev->dev, "rx block ack session %s, tid %u, window %u\n",
+		dev_info(&dev->pdev->dev, "rx block ack session %s, tid %u, window %u\n",
 			 params->action == IEEE80211_AMPDU_RX_START ? "started" : "stopped",
 			 params->tid, params->buf_size);
 		return 0;

@@ -1,7 +1,8 @@
 # A-MPDU (aggregation)
 
 Status: draft. Receive side from the proprietary driver's block-ack
-receive code, verified on hardware; transmit side todo.
+receive code, verified on hardware; transmit side from its A-MPDU send
+and TX status code, untested.
 
 ## Receive
 
@@ -45,5 +46,58 @@ not by reception.
 
 ## Transmit
 
-todo: TX header `0x64`–`0x7b`, statuses covering several MPDUs
-([tx.md](tx.md) "TX status": package 1 word 0 bits 8–14).
+On this MAC (D11 revision 42) the microcode builds the aggregates itself:
+the driver queues the MPDUs of a block-ack session one by one in a TX FIFO,
+each with its own descriptor and TX header, marked as A-MPDU members, and
+the microcode combines consecutive marked frames of the FIFO. One TX status
+then covers the whole aggregate. Host flag word 2 bit 6 (`0x0040`, shared
+memory byte `0x62`) selects this mode; it is part of the initial host
+flags of both bands ([chanset.md](chanset.md) "Host flags").
+
+### Session
+
+The originator sends ADDBA request and receives the response (window size
+*W* = buffer size of the response, at most 64). Nothing is written to the
+hardware for a session.
+
+### Marking a frame
+
+Only QoS data frames of a session at an HT (or VHT) rate. Changes to the
+frame's TX header ([tx.md](tx.md) "TX header"):
+
+| Offset | Value |
+|---|---|
+| `0x02` | MAC TX control bit 6 set: A-MPDU member |
+| `0x04` | bit 2 clear (wl sets it for frames of a session it does not aggregate) |
+| `0x66`, `0x67` | byte each: maximum number of MPDUs in one aggregate (both the same) |
+| `0x68` | bits 0–3: MPDU density code (below); bits 4–15: `0x152` (wl's constant; meaning todo, probably a maximum aggregate duration) |
+| `0x6a` | byte: *W* − 1 |
+
+Maximum MPDUs per aggregate (wl's defaults for this MAC): 64 for a peer
+with three or more spatial streams, 48 with two, 32 otherwise; never more
+than *W*. MPDU density: the larger of the peer's minimum MPDU start
+spacing (HT capabilities, A-MPDU parameters bits 2–4) and 5 (4 µs).
+
+**Epoch.** Byte 2 bit 1 of the offload header ([tx.md](tx.md) "Offload
+header") is the frame's epoch. The microcode puts only frames with the
+same epoch into one aggregate. The driver keeps the current epoch per FIFO
+and toggles it before queueing a member whose aggregation parameters differ
+from the previous member's in that FIFO: other receiver or TID, other rate
+encoding, or another first rate (HT: PLCP bytes 0 and 3; VHT: bytes 0–4).
+
+wl protects every aggregate sent at an HT or VHT rate with RTS/CTS
+(rate-entry flags, [tx.md](tx.md) "Entry flags").
+
+### Status
+
+The status names the frame ID of the aggregate's first MPDU; package 1
+word 0 bits 8–14 give the number *N* of MPDUs it covers, which are the
+next *N* frames of that FIFO in queue order. Package 2 words 1 and 2 are a
+64-bit acknowledgement bitmap: bit *i* (word 1 bits 0–31, then word 2) is
+set when MPDU *i* of the aggregate was acknowledged by the block ack.
+Package 1 word 2 counts per rate entry as for single frames, but in MPDUs:
+byte 0 MPDUs sent, byte 1 MPDUs acknowledged with that entry.
+
+wl does not queue unacknowledged MPDUs again (unless the status reports
+suppression): it frees them and, when the receiver's window would stall,
+sends a block-ack request to move it on.
