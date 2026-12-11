@@ -94,10 +94,13 @@ target written in step 8 is that maximum, at least 4 qdBm.
 Observed in the trace (wl, country tables of the test system):
 `0x30` (12 dBm) on 2.4 GHz channels, `0x19` (6.25 dBm) on 5 GHz.
 
+The antenna gain wl subtracts is the band's largest per-core gain from
+the SPROM ([srom.md](srom.md) "Antenna gain").
+
 The open driver has no country tables. It uses per core the minimum of
 the SPROM maximum for the band and range, the regulatory limit known to
-the kernel for the channel (EIRP) reduced by 10·log10 of the number of
-transmit cores, and a configurable cap; the per-rate offsets are not
+the kernel for the channel (EIRP) reduced by the band's antenna gain and
+by 10·log10 of the number of transmit cores, and a configurable cap; the per-rate offsets are not
 applied yet (all frames use control-1 offset 0).
 
 ## Readback

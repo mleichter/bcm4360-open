@@ -50,6 +50,9 @@ uses the default given.
 | ccode | `0x04b` | `0xffff` | two ASCII characters, high byte first |
 | regrev | `0x04c` | `0x00ff` | |
 | aa2g / aa5g | `0x050` | `0x00ff` / `0xff00` | antenna availability |
+| agbg0 / agbg1 | `0x051` | `0xff00` / `0x00ff` | antenna gain of core 0 / 1, 2.4 GHz (format below) |
+| agbg2 / aga0 | `0x052` | `0xff00` / `0x00ff` | antenna gain of core 2, 2.4 GHz / core 0, 5 GHz |
+| aga1 / aga2 | `0x053` | `0xff00` / `0x00ff` | antenna gain of core 1 / 2, 5 GHz |
 | txchain | `0x054` | `0x000f` | *opt*, TX core mask |
 | rxchain | `0x054` | `0x00f0` | *opt*, RX core mask |
 | antswitch | `0x054` | `0xff00` | *opt* |
@@ -154,3 +157,11 @@ except pdgain2g:
 
 This confirms that the PHY's external-LNA bits are in *boardflags*, not
 *boardflags2*.
+
+## Antenna gain
+
+Each antenna gain byte *b* holds whole dB in bits 0–5 and quarter dB in
+bits 6–7: gain in qdB = 4 · (*b* & `0x3f`) + (*b* >> 6). wl takes, per
+band, the largest of the three cores' gains ([txpower.md](txpower.md)
+"Target"). It uses 2 dB (8 qdB) instead when its stored legacy antenna
+gain value for the band is `0xff` (inferred: unprogrammed).

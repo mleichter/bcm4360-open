@@ -205,6 +205,8 @@ struct bcm4360_srom {
 	u8 maxp[BCM4360_RF_CORES][5];		/* qdBm */
 	s16 pa[BCM4360_RF_CORES][5][3];		/* w0, w1, w2 */
 	u16 pdoff2g40, pdoff40[BCM4360_RF_CORES], pdoff80[BCM4360_RF_CORES];
+	u8 ag_raw[2][BCM4360_RF_CORES];	/* antenna gain bytes, 2.4 / 5 GHz */
+	u8 antgain[2];			/* largest per band, qdB (srom.md) */
 };
 
 /* debug write trace (module parameter wtrace), see main.c */

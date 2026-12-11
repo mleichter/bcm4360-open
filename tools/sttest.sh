@@ -7,8 +7,9 @@
 # Usage (as root): [STARGS="txpwr=40"] [RTS=500] [ROAM=4] tools/sttest.sh LOGDIR [PINGS]
 #   RTS=n   afterwards: RTS threshold n bytes and 100 pings of 1200 bytes
 #   ROAM=n  afterwards: n roams (wpa_supplicant reassociation) to another
-#           access point of the same network on a channel the driver
-#           transmits on, 20 pings after each
+#           access point of the same network, 20 pings after each; roam k
+#           takes the k-th strongest other one (cycling), so that weaker
+#           access points are visited too
 set -u
 LOGDIR=${1:?log dir}
 PINGS=${2:-20}
@@ -106,15 +107,15 @@ if [[ $st == connected && -n ${ROAM:-} ]]; then
   for k in $(seq 1 "$ROAM"); do
     iw dev "$IF" scan >/dev/null 2>&1
     cur=$(bssid)
-    # other BSS of the same network on 2.4 GHz ch 1-11 or 5 GHz ch 36-48,
-    # strongest first
+    # other BSS of the same network on 2.4 GHz ch 1-13 or 5 GHz ch 36-165,
+    # sorted by signal; the k-th (cycling)
     tgt=$(iw dev "$IF" scan dump | awk -v ssid="$SSID" -v cur="$cur" '
       /^BSS /{b=substr($2,1,17); f=0; s=-100; n=""}
       /freq:/{f=int($2)}
       /signal:/{s=$2}
       /^\s*SSID: /{n=substr($0, index($0,"SSID: ")+6)
-        if (n==ssid && b!=cur && ((f>=2412&&f<=2462)||(f>=5180&&f<=5240))) print s, b, f}' |
-      sort -rn | head -1)
+        if (n==ssid && b!=cur && ((f>=2412&&f<=2472)||(f>=5180&&f<=5825))) print s, b, f}' |
+      sort -rn | awk -v k="$k" '{a[NR]=$0} END{if (NR) print a[(k-1)%NR+1]}')
     if [[ -z $tgt ]]; then echo "roam $k: no other access point usable"; break; fi
     read -r tsig tb tf <<<"$tgt"
     t0=$(date +%s.%N)

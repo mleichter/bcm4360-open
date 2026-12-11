@@ -215,9 +215,12 @@ static void tpc_cap_update(struct bcm4360_dev *dev)
 	int n = hweight8(clamp(READ_ONCE(txcore), 1, 7));
 	int cap = clamp(READ_ONCE(txpwr), 4, 80);
 	int reg = dev->hw->conf.power_level;
+	const struct ieee80211_channel *c = dev->hw->conf.chandef.chan;
+	bool g5 = c && c->band == NL80211_BAND_5GHZ;
 
+	/* EIRP limit minus the band's antenna gain (srom.md) */
 	if (reg > 0)
-		cap = min(cap, 4 * reg - split_q[n]);
+		cap = min(cap, 4 * reg - dev->srom.antgain[g5] - split_q[n]);
 	dev->tpc_cap = max(cap, 4);
 }
 
@@ -250,16 +253,21 @@ static void tx_done(struct bcm4360_dev *dev, void *cookie,
 }
 
 /*
- * Transmitting is limited to channels without radar detection or other
- * restrictions in common regulatory domains: 2.4 GHz 1-11, 5 GHz 36-48.
+ * Transmitting follows the kernel's regulatory flags for the current
+ * channel: never on a disabled channel; on channels that require radar
+ * detection or forbid initiating radiation only with a station
+ * interface, for which mac80211 transmits only after hearing the
+ * network (no injection from a monitor interface there).
  */
-static bool tx_channel_ok(u16 cs)
+static bool tx_channel_ok(struct bcm4360_dev *dev)
 {
-	int ch = chanspec_ctl(cs);
+	const struct ieee80211_channel *c = dev->hw->conf.chandef.chan;
 
-	if ((cs & 0xc000) == 0xc000)
-		return ch >= 36 && ch <= 48;
-	return ch >= 1 && ch <= 11;
+	if (!c || (c->flags & IEEE80211_CHAN_DISABLED))
+		return false;
+	if (c->flags & (IEEE80211_CHAN_NO_IR | IEEE80211_CHAN_RADAR))
+		return dev->sta_vif != NULL;
+	return true;
 }
 
 /*
@@ -298,7 +306,7 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	unsigned int nent, prot = 0;
 	int err, i;
 
-	if (!tx || !dev->started || !tx_channel_ok(dev->chanspec) ||
+	if (!tx || !dev->started || !tx_channel_ok(dev) ||
 	    skb->len < 10) {
 		dev_info_once(&dev->pdev->dev,
 			      "dropping frames: transmit disabled (tx=0) or channel not allowed\n");

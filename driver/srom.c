@@ -81,6 +81,17 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 	s->rpcal5g[3] = w[0x0c6];
 	s->rxgainerr2g = w[0x0e3];
 	s->subband5gver = w[0x06b];
+	/* srom.md "Antenna gain": agbg0-2 and aga0-2, high byte first */
+	for (i = 0; i < 6; i++) {
+		u8 b = w[0x051 + i / 2] >> (i & 1 ? 0 : 8);
+		u8 q = 4 * (b & 0x3f) + (b >> 6);
+
+		s->ag_raw[i / 3][i % 3] = b;
+		if (b == 0xff)
+			q = 8;	/* unprogrammed (approximation of wl's 2 dB rule) */
+		if (i % 3 == 0 || q > s->antgain[i / 3])
+			s->antgain[i / 3] = q;
+	}
 	for (p = 0; p < BCM4360_RF_CORES; p++) {
 		int b = SROM_PATH0 + SROM_PATH_LEN * p, r, k;
 
@@ -124,6 +135,11 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 		 s->rx2g[0].byp, s->rx2g[1].byp, s->rx2g[2].byp,
 		 !!(s->boardflags & BIT(12)), !!(s->boardflags2 & BIT(12)),
 		 !!(s->boardflags & BIT(1)), s->rxgainerr2g);
+	dev_info(&dev->pdev->dev,
+		 "sprom antenna gain bytes 2g %02x/%02x/%02x 5g %02x/%02x/%02x -> %u/%u qdB\n",
+		 s->ag_raw[0][0], s->ag_raw[0][1], s->ag_raw[0][2],
+		 s->ag_raw[1][0], s->ag_raw[1][1], s->ag_raw[1][2],
+		 s->antgain[0], s->antgain[1]);
 	for (i = 0; i < BCM4360_RF_CORES; i++)
 		dev_info(&dev->pdev->dev,
 			 "sprom power core %d: maxp %u/%u/%u/%u/%u pa2g %d,%d,%d pa5g %d,%d,%d %d,%d,%d %d,%d,%d %d,%d,%d pdoffset40/80 %04x/%04x\n",

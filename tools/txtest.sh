@@ -7,7 +7,8 @@
 #   e.g. tools/txtest.sh ~/logs "1 44" "127 112 96 80" 20
 # Higher index = lower power; the driver accepts 20-127. Give indices from
 # weak to strong: the test stops after the first step that gets responses. Transmits only on
-# 2.4 GHz channels 1-11 and 5 GHz channels 36-48. Only counts are printed.
+# channels the regulatory domain allows without radar detection (the driver
+# refuses injection elsewhere). Only counts are printed.
 set -u
 LOGDIR=${1:?log dir}
 CHANNELS=${2:-1}
