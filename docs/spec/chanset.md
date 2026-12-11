@@ -463,8 +463,13 @@ For phyrev 0, 1 (and 3 where noted). Bandwidth from chanspec bits
     and `0x0014`.
 14. Restore bit 1 of `PHY[0x19e]` from *g4*.
 
-Only 20 MHz is traced (channel 1). The 40 and 80 MHz values, step 9 and
-records C15–C20 are not yet verified on hardware.
+40 MHz verified on hardware (2026-12-11; channel 1 / 20 MHz → centre
+channel 38 / 40 MHz, upper sideband, band and bandwidth change together,
+compared write by write with wl): 2571 of 2654 writes equal, including the
+MAC bandwidth bits and the 40 MHz values of this section; the rest are the
+differences listed under "Band init sequence" and table `0x14` entry
+`0x33` word 2 (step 5.3). 80 MHz (step 9, records C15–C20 and the 80 MHz
+columns) is not verified: the reference trace has no 80 MHz channel.
 
 ## eLNA bypass microcode parameters (step 5.5)
 

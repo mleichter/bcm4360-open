@@ -4,6 +4,7 @@
  * ChipCommon report (spec: bring-up.md phases 1-3).
  */
 #include <linux/vmalloc.h>
+#include <linux/delay.h>
 #include "bcm4360.h"
 
 static int bcm4360_set_window(struct bcm4360_dev *dev, u32 addr)
@@ -86,6 +87,9 @@ void bcm4360_wt_dump(struct bcm4360_dev *dev, const char *what)
 			len += scnprintf(line + len, sizeof(line) - len, " %x:%u%x",
 					 wt[k].addr, wt[k].width, wt[k].val);
 		dev_info(&dev->pdev->dev, "wt%s\n", line);
+		/* let journald drain the kernel log (it drops lines otherwise) */
+		if ((i / 12) % 16 == 15)
+			msleep(20);
 	}
 	dev_info(&dev->pdev->dev, "wt end\n");
 	vfree(wt);
