@@ -129,6 +129,8 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 	bcm4360_wt_dump(dev, "chanset 1 init");
 	if (err || stage < 12)
 		return err;
+	/* wl's default interference mitigation, set after the first channel */
+	bcm4360_interference_on(dev);
 	/* stage 12: channel change at runtime (chanset.md) */
 	if (stage == 12 && wtrace)
 		bcm4360_wt_start(dev);

@@ -213,7 +213,8 @@ struct bcm4360_dev {
 	u8 rc_cap;		/* RC calibration pass 2 */
 	u16 chanspec;		/* current channel (chanspec.md) */
 	unsigned int crs_hold;	/* carrier-search hold count (chanset.md) */
-	u8 tx_idx[BCM4360_RF_CORES];	/* TX gain index per core (chanset.md 5.12) */
+	u8 tx_idx[BCM4360_RF_CORES];
+	bool aci_hw, aci_w2nb;	/* interference mode (chanset.md) */	/* TX gain index per core (chanset.md 5.12) */
 	struct bcm4360_srom srom;
 	struct bcm4360_wt_ent *wt;	/* NULL unless recording */
 	unsigned int wt_n, wt_max;
@@ -297,6 +298,7 @@ void bcm4360_phy_table_write16(struct bcm4360_dev *dev, u16 id, u16 off, u16 val
 #define BCM4360_CS_5G_20(ch)	(0xd000 | (ch))	/* chanspec.md */
 #define BCM4360_CS_2G_20(ch)	(0x1000 | (ch))
 int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init);
+void bcm4360_interference_on(struct bcm4360_dev *dev);
 int bcm4360_set_channel(struct bcm4360_dev *dev, u16 cs);
 
 #endif /* BCM4360_H */

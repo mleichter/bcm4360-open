@@ -190,7 +190,7 @@ static void tune_radio(struct bcm4360_dev *dev, const u8 *rec, u8 ch, u8 rrev)
 }
 
 /* chanset.md "Hardware ACI detector setup", MacBookPro11,1 defaults */
-static void hwaci_setup(struct bcm4360_dev *dev, u8 phyrev)
+static void hwaci_setup(struct bcm4360_dev *dev, u8 phyrev, bool enable, bool board)
 {
 	u16 b = phyrev < 2 ? 0x550 : 0x5a0;
 	const u16 s0 = 15, s1 = 15, n = 1, t1 = 1000, t2 = 500;
@@ -198,10 +198,11 @@ static void hwaci_setup(struct bcm4360_dev *dev, u8 phyrev)
 	int c;
 
 	for (c = 0; c < BCM4360_RF_CORES; c++) {
-		bcm4360_phy_mod(dev, phy_core(0x728, c), 0x3800, 0);
+		bcm4360_phy_mod(dev, phy_core(0x728, c), 0x3800, enable ? 0x0800 : 0);
 		phy_set(dev, phy_core(0x721, c), 0x4000);
 	}
-	/* interference mode (wl software setting, not SPROM): on */
+	if (!board)
+		return;
 	for (c = 0; c < BCM4360_RF_CORES; c++) {
 		bcm4360_radio_mod(dev, RADIO_CORE(0x045, c), 0x0080, 0x0080);
 		bcm4360_radio_mod(dev, RADIO_CORE(0x049, c), 0xe000, 0);
@@ -221,6 +222,30 @@ static void hwaci_setup(struct bcm4360_dev *dev, u8 phyrev)
 	bcm4360_phy_write(dev, b + 7, t2);
 	bcm4360_phy_write(dev, b + 8, p & 0xffff);
 	bcm4360_phy_write(dev, b + 9, p >> 16);
+}
+
+/* chanset.md "Band settings" step 8 */
+static void w2nb_setup(struct bcm4360_dev *dev, bool on)
+{
+	int c;
+
+	for (c = 0; c < BCM4360_RF_CORES; c++) {
+		bcm4360_phy_mod(dev, phy_core(0x729, c), 0x1000, on ? 0x1000 : 0);
+		phy_set(dev, phy_core(0x721, c), 0x1000);
+		if (on)
+			bcm4360_radio_mod(dev, RADIO_CORE(0x033, c), 0xf000, 4 << 12);
+	}
+}
+
+/* chanset.md "Interference mitigation"; after the first channel set */
+void bcm4360_interference_on(struct bcm4360_dev *dev)
+{
+	u8 phyrev = d11_read16(dev, D11_PHY_VERSION) & 0xff;
+
+	dev->aci_hw = true;
+	dev->aci_w2nb = true;
+	hwaci_setup(dev, phyrev, true, true);
+	w2nb_setup(dev, true);
 }
 
 /* chanset.md "Init-only PHY settings", phyrev 0/1 */
@@ -260,7 +285,7 @@ static void init_only_settings(struct bcm4360_dev *dev, u8 phyrev)
 		phy_set(dev, phy_core(0x690, c), 0x0400);
 	}
 	bcm4360_phy_write(dev, 0x1e6, 0x0030);
-	hwaci_setup(dev, phyrev);
+	hwaci_setup(dev, phyrev, false, true);
 	bcm4360_phy_write(dev, 0x358, 0xc07f);
 }
 
@@ -451,17 +476,9 @@ static void band_settings(struct bcm4360_dev *dev, const struct acpt_rec **tg,
 		bcm4360_radio_mod(dev, RADIO_CORE(0x170, c), 0x0100, 0x0100);
 	}
 
-	/* ACI detector (step 1 only, enable clear); w2nb: wl's mode, 5 GHz only */
-	for (c = 0; c < BCM4360_RF_CORES; c++) {
-		bcm4360_phy_mod(dev, phy_core(0x728, c), 0x3800, 0);
-		phy_set(dev, phy_core(0x721, c), 0x4000);
-	}
-	for (c = 0; c < BCM4360_RF_CORES; c++) {
-		bcm4360_phy_mod(dev, phy_core(0x729, c), 0x1000, g5 ? 0x1000 : 0);
-		phy_set(dev, phy_core(0x721, c), 0x1000);
-		if (g5)
-			bcm4360_radio_mod(dev, RADIO_CORE(0x033, c), 0xf000, 4 << 12);
-	}
+	/* ACI detector (step 1 only) and w2nb with the interference mode */
+	hwaci_setup(dev, phyrev, dev->aci_hw, false);
+	w2nb_setup(dev, dev->aci_w2nb);
 
 	/* clear TX IQ/LO coefficients */
 	for (c = 0; c < BCM4360_RF_CORES; c++) {

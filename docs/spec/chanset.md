@@ -193,7 +193,7 @@ the MacBookPro11,1):
 | Name | Value |
 |---|---|
 | *enable* | 0 |
-| *board* | 1 if the board flags for ACI mitigation are set (1) |
+| *board* | 1: program the detector thresholds (steps 2–3); 1 at init, 0 in the band settings |
 | *e* | 1 |
 | *w0* | 0 |
 | *w1* | 0 |
@@ -348,14 +348,14 @@ For radio 2069, phyrev 0/1, chip `0x4360`. *txmask* is the TX core mask
       3. `radio[0x01a]` bits 8–9 = 0; clear bit 1 of `radio[0x017]`.
       4. Radio major revision 0: clear bit 2 of `radio[0x01f]`; set bit 8
          of `radio[0x170]`.
-7. Hardware ACI detector setup (see above) with *enable* = board flag for
-   ACI detection (0 here) and *board* = 0, so only its step 1 runs.
-8. For each core: `PHY[0x729]` bit 12 = *w2nb*; set bit 12 of
-   `PHY[0x721]` (+ core offset); if *w2nb*: radio `0x033` (core *c*) bits
-   12–15 = 4. *w2nb* is bit 2 of wl's interference-mitigation mode for the
-   band, a software setting: observed clear on 2.4 GHz and set on 5 GHz
-   (and the ACI detector *enable* of step 7, bit 1 of that mode, clear on
-   both).
+7. Hardware ACI detector setup (see above) with *enable* = *aci* and
+   *board* = 0, so only its step 1 runs.
+8. **w2nb setup** with *w2nb*: for each core: `PHY[0x729]` bit 12 =
+   *w2nb*; set bit 12 of `PHY[0x721]` (+ core offset); if *w2nb*: radio
+   `0x033` (core *c*) bits 12–15 = 4.
+
+   *aci* and *w2nb* are the interference mode (see "Interference
+   mitigation"): both 0 during the first channel set, 1 afterwards.
 9. **Clear TX IQ/LO coefficients**: for each core *c*: table `0x0c`
    entries `0x60 + 4c` and `0x61 + 4c` = 0, entry `0x62 + 4c` = 0;
    `radio[0x002]`…`radio[0x005]` (+ core offset) = 0;
@@ -830,6 +830,20 @@ each core *c*:
 Observed on channel 1, index 64: words (`0x003f`, `0xcfff`, `0xa707`) →
 table 7 `0xff00`, `0x07cf`, `0x00a7`; table `0x0c` `0x003f`.
 
+## Interference mitigation
+
+A software setting of the driver, not a board value. wl enables it right
+after the first channel set (channel 1, 2.4 GHz) and keeps it for both
+bands:
+
+1. Hardware ACI detector setup with *enable* = 1 and *board* = 1.
+2. w2nb setup (band settings step 8) with *w2nb* = 1.
+
+From then on the band settings use *aci* = *w2nb* = 1. Observed: `PHY[0x728]`
+`0x0080` → `0x0880` per core, `PHY[0x729]` = `0x1000`, radio `0x033` =
+`0x4060` (2.4 GHz); after the band change to 5 GHz, `0x0880`, `0x1000`,
+`0x4161`.
+
 ## Frequency ranges
 
 Several steps index per-range board values. Range 0 is 2.4 GHz (channel
@@ -855,10 +869,16 @@ Observed on channel 36 (range 1): reciprocity entries (`0x27ce`, `0xc970`,
 Before a channel set that changes the band (MAC suspended):
 
 1. D11 wrapper I/O control bit 13 (`0x2000`, the PHY's "G mode") = 1 for
-   2.4 GHz, 0 for 5 GHz. `PHY[0x728]` bit 11 then reads back as set on
-   5 GHz (not written by the driver).
+   2.4 GHz, 0 for 5 GHz.
 2. Band-specific MAC settings (rate tables in shared memory, registers
    `0x680`–`0x700`): todo; the PHY does not depend on them.
+
+Verified on hardware (band change channel 2 → 36, 20 MHz, compared write
+by write with wl's change channel 13 → 36): 2297 of 2352 writes equal. The
+rest: the MAC rate tables above; `PHY[0x728]` bit 11 (interference mode,
+since added); repeated or byte-wise writes of the same values; and
+`PHY[0x070]` / the TX power indices at `0x644`, which are wl's runtime
+power-control state.
 
 ## Channel change at runtime
 
@@ -894,8 +914,7 @@ radio `0x122` differences.
 
 - Board values come from the SPROM ([srom.md](srom.md)); only the
   MacBookPro11,1 variant (femctrl 2, sub 1, external PAs and LNAs) is
-  specified. The "ACI board flag" is wl's interference mode, a software
-  setting (on).
+  specified.
 - 5 GHz: only channel 36 (range 1, 20 MHz) compared with the trace.
 - MAC bandwidth programming on a bandwidth change.
 - Reset CCA variant for phyrev 2, 5, 6.
