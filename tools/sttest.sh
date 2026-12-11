@@ -5,6 +5,9 @@
 # gateway, swap back. Prints only states, counts, signal and rates: no
 # addresses, network names or IP addresses.
 # Usage (as root): [STARGS="txpwr=40"] [RTS=500] [ROAM=4] tools/sttest.sh LOGDIR [PINGS]
+#   BAND=2|5 after connecting: if the link is in the other band, roam to the
+#           strongest access point of the same network in this band (exit
+#           if there is none), so that runs are comparable
 #   DL=url  afterwards: download url over the interface for up to 30 s and
 #           print the size and speed (receive throughput)
 #   RTS=n   afterwards: RTS threshold n bytes and 100 pings of 1200 bytes
@@ -77,6 +80,40 @@ for i in $(seq 1 90); do
 done
 IF=$(ifname)
 echo "networks seen in scan: $(iw dev "$IF" scan dump 2>/dev/null | grep -c '^BSS')"
+
+# BSSID / SSID stay in variables only
+freq() { iw dev "$IF" link | awk '/freq:/{print int($2); exit}'; }
+inband() {	# $1 MHz
+  case $BAND in
+    2) (( $1 >= 2412 && $1 <= 2484 ));;
+    5) (( $1 >= 5180 && $1 <= 5885 ));;
+  esac
+}
+if [[ $st == connected && -n ${BAND:-} ]] && ! inband "$(freq)"; then
+  SSID=$(iw dev "$IF" link | sed -n 's/^\s*SSID: //p')
+  iw dev "$IF" scan >/dev/null 2>&1
+  tgt=$(iw dev "$IF" scan dump | awk -v ssid="$SSID" '
+    /^BSS /{b=substr($2,1,17); f=0; s=-100}
+    /freq:/{f=int($2)}
+    /signal:/{s=$2}
+    /^\s*SSID: /{if (substr($0, index($0,"SSID: ")+6)==ssid) print s, b, f}' |
+    while read -r ts tb tf; do inband "$tf" && echo "$ts $tb $tf"; done | sort -rn | head -1)
+  if [[ -z $tgt ]]; then
+    echo "band $BAND GHz: no access point of the network in this band"
+    exit 1
+  fi
+  read -r tsig tb tf <<<"$tgt"
+  wpa_cli -i "$IF" roam "$tb" >/dev/null
+  for i in $(seq 1 100); do
+    [[ $(iw dev "$IF" link | awk '/^Connected to/{print $3}') == "$tb" ]] && break
+    sleep 0.1
+  done
+  inband "$(freq)" && r=yes || r=no
+  echo "band $BAND GHz: moved to $tf MHz ($tsig dBm): $r"
+  [[ $r == yes ]] || exit 1
+  sleep 3	# addresses and routes settle
+fi
+echo "link: freq: $(freq) MHz"
 iw dev "$IF" link | grep -E 'signal|tx bitrate|rx bitrate' | sed 's/^\s*/link: /'
 if [[ $st == connected ]]; then
   GW=$(ip -4 route show default dev "$IF" | awk '{print $3; exit}')
