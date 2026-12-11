@@ -96,7 +96,7 @@ MAC control register `0x120`, bits used by wl around reception:
 | `0x00400000` | keep control frames |
 | `0x01000000` | promiscuous: accept frames for any address |
 | `0x04000000` | keep the microcode awake |
-| `0x10000000` | adopt the TSF from received beacons |
+| `0x10000000` | set while the TSF and TBTT registers are written ([station.md](station.md) "Beacon timing") |
 
 wl's running value is `0x44020403`; in monitor mode it sets `0x01400000`.
 

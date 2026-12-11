@@ -99,15 +99,38 @@ Rate entry (offsets relative to the entry):
 | `+0x04` | PHY TX control 2 |
 | `+0x06` | PLCP header, 6 bytes (below) |
 | `+0x0e` | rate in units of 500 kbit/s |
-| `+0x10` | entry flags: bit 5 = last entry used (set on the last entry only); bits for RTS/CTS protection (0 without protection) |
+| `+0x10` | entry flags (below) |
 
-Entry 1 is the fallback for the retries after those at entry 0:
-observed on hardware, the microcode transmits up to 3 times with entry 0,
-then continues with entry 1 (wl's trace shows the switch after 2
-transmissions in some statuses; which shared-memory limit sets the number
-is open). The open driver puts the first two rates of mac80211's retry
-chain into entries 0 and 1 (entry 0 twice if the chain has one usable
-rate).
+Entry flags (`+0x10`):
+
+| Bits | Meaning |
+|---|---|
+| 0 | protection frame (RTS or CTS) is sent at an OFDM rate; 0 for CCK |
+| 2 | precede the frame with RTS/CTS |
+| 3 | precede the frame with CTS-to-self (instead of bit 2) |
+| 4 | CCK protection rate other than 1 Mbit/s, sent with short preamble (inferred from the peer's preamble setting wl checks) |
+| 5 | last entry used (set on the last entry only) |
+| 8–11 | low four bits of the protection rate's PLCP SIGNAL value: for OFDM the rate code ([PLCP header](#plcp-header)), for CCK the rate in units of 100 kbit/s (`0x0a`, `0x14`, `0x37`, `0x6e`) |
+
+All flags 0 means no protection. The header has no RTS frame or
+duration field: the microcode builds the protection frame itself. wl sets
+the protection bits on every rate entry of a frame, each with the
+protection rate derived from that entry's rate (a basic rate of the
+band). It protects a frame with RTS/CTS when it is a data or management
+frame to a unicast receiver and longer than the RTS threshold or marked
+for RTS, and, with its default setting, every A-MPDU sent at an HT or VHT
+rate. CTS-to-self is used for OFDM rates while 2.4 GHz protection is on.
+
+Entry 1 is the fallback for the retries after those at entry 0. The
+number of transmissions at entry 0 is the fallback threshold in shared
+memory ([bring-up.md](bring-up.md) 8b, step 11): byte `0x44` (3) for
+frames sent without RTS, byte `0x46` (2) for frames with RTS/CTS
+(inferred from their use: the trace shows exactly this split, below). The
+total is limited by the retry limits in scratch words 6 and 7 (7 and 6).
+Observed on hardware without RTS: up to 3 transmissions at entry 0, then
+up to 4 at entry 1. The open driver puts the first two rates of
+mac80211's retry chain into entries 0 and 1 (entry 0 twice if the chain
+has one usable rate).
 
 ## PHY TX control words (AC-PHY)
 
@@ -176,8 +199,18 @@ retry). The success byte stays 0. With two entries an acknowledged first
 transmission reads `0x00000101`, one retry `0x00000102`.
 
 Package 2: word 0 bit 0 = valid, bits 16–23 RTS transmissions, bits 24–31
-responses to them (inferred: wl compares the first with its RTS retry
-limit when the entry requests RTS); words 1–3 copied by wl. Word 3 bits
+CTS responses to them (wl compares the first with its RTS retry limit
+when the entry requests RTS); both 0 for frames without protection;
+words 1–3 copied by wl.
+
+In wl's trace (5 GHz, 403 statuses) the split is consistent: its
+rate-selected data frames (A-MPDUs, protected by RTS) report
+`0x00000101` / `0x01010001` (one RTS, one CTS, one data transmission),
+and those that fell back report `0x01010002` / `0x03030001` (three RTS
+answered by CTS, two data transmissions at entry 0 unacknowledged, the
+third at entry 1 acknowledged): fallback after 2. Its one unprotected
+frame that fell back reports `0x01010003` / `0x00000001`: fallback after
+3, as in the open driver. Word 3 bits
 0–15 are small for frames without acknowledgement (5–6) and larger
 (about 0x90–0x230) for acknowledged ones; meaning todo.
 

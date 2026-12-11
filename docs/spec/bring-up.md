@@ -197,8 +197,11 @@ index (`byte offset >> 2`); bit 1 of the byte offset selects the low
    the PMU, todo).
 9. Shared memory: byte `0x16` = D11 revision (`0x002a`); bytes `0xc0`/`0xc2` =
    low/high half of the `0x15c` value.
-10. Scratch words 6 and 7 = `7` and `6` (inferred: short and long retry limit).
-11. Shared memory byte `0x44` = `0x0003`, byte `0x46` = `0x0002`.
+10. Scratch words 6 and 7 = `7` and `6`: short and long retry limit (wl's
+    retry-limit update writes these two words).
+11. Shared memory byte `0x44` = `0x0003`, byte `0x46` = `0x0002`: number of
+    transmissions at rate entry 0 before the fallback entry, for frames
+    without and with RTS/CTS ([tx.md](tx.md) "Rate entry").
 12. `0x688` &= `0x0fff`; `0x69c` = `0x0001`.
 
 ### 8c. DMA engines

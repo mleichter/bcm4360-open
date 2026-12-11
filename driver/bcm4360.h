@@ -87,6 +87,7 @@
 #define  MACCTL_INFRA		0x00020000
 #define  MACCTL_PROMISC		0x01400000	/* promiscuous + keep control */
 #define  MACCTL_AWAKE		0x04000000
+#define  MACCTL_TSF_WRITE	0x10000000	/* station.md "Beacon timing" */
 #define  MACCTL_BCN_ALL		0x00100000	/* beacons of all networks */
 #define  MACCTL_KEEP_CTL	0x00400000
 #define  MACCTL_PROMISC_ONLY	0x01000000
@@ -272,6 +273,8 @@ struct bcm4360_dev {
 	struct ieee80211_hw *hw;	/* NULL unless registered (stage 16) */
 	struct ieee80211_vif *sta_vif;	/* station interface, if any */
 	u32 rx_filter;			/* MAC control filter bits (station.md) */
+	unsigned int bcn_seen;		/* debug: own network's beacons since association */
+	s64 bcn_dmin, bcn_dmax;		/* debug: beacon timestamp - TSF register, µs */
 	bool started;			/* mac80211 start() .. stop() */
 	bool irq_on;
 	struct bcm4360_txq txq[BCM4360_TX_RINGS];
@@ -362,7 +365,10 @@ int bcm4360_tx_ring_start(struct bcm4360_dev *dev, unsigned int fifo);
 bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo);
 int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 		     const u8 *frame, unsigned int len, const u8 *rates,
-		     unsigned int nent, bool ack);
+		     unsigned int nent, bool ack, unsigned int prot);
+/* bcm4360_tx_queue() @prot: protection rate in 500 kbit/s, 0 for none */
+#define BCM4360_PROT_RATE	0xff
+#define BCM4360_PROT_CTS_SELF	BIT(8)	/* CTS-to-self instead of RTS/CTS */
 int bcm4360_tx_status(struct bcm4360_dev *dev,
 		      void (*done)(struct bcm4360_dev *dev, void *cookie,
 				   const struct bcm4360_txs *s));
@@ -377,6 +383,10 @@ void bcm4360_reset_cca(struct bcm4360_dev *dev);
 void bcm4360_idle_tssi(struct bcm4360_dev *dev);
 void bcm4360_set_own_addr(struct bcm4360_dev *dev, const u8 *addr);
 void bcm4360_set_bssid(struct bcm4360_dev *dev, const u8 *bssid, const u8 *own);
+void bcm4360_set_pretbtt(struct bcm4360_dev *dev, u16 us);
+u64 bcm4360_tsf_read(struct bcm4360_dev *dev);
+void bcm4360_tsf_adopt(struct bcm4360_dev *dev, u64 tsf, u16 bi);
+void bcm4360_set_dtim(struct bcm4360_dev *dev, u8 period);
 void bcm4360_txpwr_setup(struct bcm4360_dev *dev);
 void bcm4360_txpwr_enable(struct bcm4360_dev *dev);
 void bcm4360_txpwr_log(struct bcm4360_dev *dev, const char *what);

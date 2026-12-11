@@ -70,8 +70,48 @@ When the BSSID changes (wl: on join, cleared on leave):
 |---|---|---|
 | station, running | `0x44020403` | infrastructure, no promiscuous bits |
 | scanning | + `0x00100000` | accept beacons and probe responses of all networks |
-| at association | + `0x10000000` once | adopt the TSF of the network's next beacon |
+| at association | + `0x10000000` briefly | brackets the TSF and TBTT register writes ("Beacon timing") |
 | monitor ([rx.md](rx.md)) | + `0x01400000` | promiscuous, keep control frames |
+
+## Beacon timing
+
+Source: wl's join and join-complete code and the trace of an association
+(the values below are from that trace where given).
+
+Registers (32 bit):
+
+| Register | Content |
+|---|---|
+| `0x180` / `0x184` | TSF timer, low / high 32 bits, in µs (read and write) |
+| `0x188` | bits 16–31: beacon interval in TU (equivalently, the interval in µs shifted left by 6); `0x80000000` after init ([bring-up.md](bring-up.md) 8b step 4) |
+| `0x18c` | low 32 bits of the TSF at the next target beacon transmission time (TBTT) |
+| `0x612` (16 bit) | pre-TBTT time in µs (inferred: how early the microcode prepares for a beacon) |
+
+**At join** (before authentication): pre-TBTT time *p* = `0x400`
+(1024 µs, wl's value for an AC-PHY station; 2 for an ad hoc network):
+`0x612` = *p* and shared memory byte `0x96` = *p*.
+
+**At association**, with the timestamp *T* (64 bit, µs) and the beacon
+interval *BI* (TU; 0 counts as 1024) of the network's beacon or probe
+response (wl uses the one it stored during the scan):
+
+1. MAC control |= `0x10000000`.
+2. `0x180` = low 32 bits of *T*, `0x184` = high 32 bits.
+3. `0x188` = *BI* << 16 (100 TU: `0x00640000`).
+4. `0x18c` = next TBTT: with *I* = *BI* · 1024 and *o* = *T* mod *I* (the
+   time since the network's last TBTT), low 32 bits of
+   *T* − *o* + *I* · ⌊(*o* + `0x18fff` + *I*) / *I*⌋. For *BI* = 100 this is
+   two intervals after the last TBTT. Checked: reproduces wl's value in
+   the trace.
+5. MAC control &= ~`0x10000000`.
+6. If the frame has a TIM element: shared memory byte `0x12` = its DTIM
+   period (byte 3 of the element).
+
+wl writes `0x18c` with the same formula once more just before step 1
+(its TBTT alignment), without the bracket in step 1/5.
+
+The beacon listen interval for power save is shared memory byte `0xb6`
+(0 at init: wake for every beacon); not used without power save.
 
 ## Open driver behaviour
 
@@ -81,8 +121,10 @@ When the BSSID changes (wl: on join, cleared on leave):
   attempt; the microcode retries at the same rate. Frame status reports
   the attempt count and whether an acknowledgement arrived
   ([tx.md](tx.md) "TX status").
-- Not yet: TSF adoption, beacon interval and DTIM in shared memory, power
-  save, short slot and preamble settings, the peer entry 0.
+- Beacon timing as above, from the timestamp and interval mac80211 hands
+  over at association (the beacon or probe response it used).
+- Not yet: power save, short slot and preamble settings, the peer
+  entry 0.
 
 ## Verification
 

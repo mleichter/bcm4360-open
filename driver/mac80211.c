@@ -116,6 +116,38 @@ static int chanspec_ctl(u16 cs)
 	return ch;
 }
 
+/*
+ * Debug (station.md "Beacon timing"): for beacons of the joined network,
+ * the beacon's timestamp minus the TSF register when handled, and minus
+ * RX header field 0x14 (16 bits; a receive timestamp? to be checked).
+ */
+static void bcn_check(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
+		      unsigned int len)
+{
+	const struct ieee80211_mgmt *m = (const void *)f;
+	struct ieee80211_vif *vif = dev->sta_vif;
+	unsigned int n;
+	u64 ts, tsf;
+	s64 d;
+
+	if (!vif || !vif->cfg.assoc || len < 24 + 12 + 4 ||
+	    !ieee80211_is_beacon(m->frame_control) ||
+	    !ether_addr_equal(m->bssid, vif->bss_conf.bssid))
+		return;
+	ts = le64_to_cpu(m->u.beacon.timestamp);
+	tsf = bcm4360_tsf_read(dev);
+	d = (s64)(ts - tsf);
+	n = ++dev->bcn_seen;
+	if (n == 1 || d < dev->bcn_dmin)
+		dev->bcn_dmin = d;
+	if (n == 1 || d > dev->bcn_dmax)
+		dev->bcn_dmax = d;
+	if (n <= 3 || n == 10 || n == 100 || n % 1000 == 0)
+		dev_info(&dev->pdev->dev,
+			 "beacon %u: timestamp - TSF %lld us, low 16 bits - hdr[0x14] %d\n",
+			 n, d, (s16)((u16)ts - get_unaligned_le16(buf + 0x14)));
+}
+
 static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 {
 	struct ieee80211_rx_status *st;
@@ -153,6 +185,7 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	    ~crc32_le(~0, f, len - 4) != get_unaligned_le32(f + len - 4))
 		st->flag |= RX_FLAG_FAILED_FCS_CRC;
 
+	bcn_check(dev, buf, f, len);
 	ieee80211_rx_ni(dev->hw, skb);
 }
 
@@ -262,7 +295,7 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	unsigned int fifo;
 	bool ack;
 	u8 rates[2];
-	unsigned int nent;
+	unsigned int nent, prot = 0;
 	int err, i;
 
 	if (!tx || !dev->started || !tx_channel_ok(dev->chanspec) ||
@@ -309,10 +342,28 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	if (!READ_ONCE(txrate) && nent == 1 && ack &&
 	    ieee80211_is_data(h->frame_control) && READ_ONCE(txent) >= 2)
 		rates[nent++] = rates[0];
+	/*
+	 * Protection (tx.md "Entry flags"): mac80211 marks the chain's rates
+	 * for RTS/CTS (frame longer than the RTS threshold) or CTS-to-self
+	 * (ERP protection); one protection rate for both entries.
+	 */
+	if (ack && !READ_ONCE(txrate)) {
+		u16 f = info->control.rates[0].flags;
+		struct ieee80211_rate *pr;
+
+		if (f & (IEEE80211_TX_RC_USE_RTS_CTS |
+			 IEEE80211_TX_RC_USE_CTS_PROTECT)) {
+			pr = ieee80211_get_rts_cts_rate(hw, info);
+			if (pr)
+				prot = (pr->bitrate / 5) |
+				       (f & IEEE80211_TX_RC_USE_RTS_CTS ? 0 :
+					BCM4360_PROT_CTS_SELF);
+		}
+	}
 	spin_lock_bh(&dev->tx_lock);
 	dev->tx_cores = clamp(READ_ONCE(txcore), 1, 7);
 	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len, rates,
-			       nent, ack);
+			       nent, ack, prot);
 	if (!err && bcm4360_tx_full(dev, fifo))
 		ieee80211_stop_queues(hw);
 	spin_unlock_bh(&dev->tx_lock);
@@ -450,12 +501,40 @@ static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
 
 	if (vif != dev->sta_vif)
 		return;
-	if (changed & BSS_CHANGED_BSSID)
+	if (changed & BSS_CHANGED_BSSID) {
 		bcm4360_set_bssid(dev, info->bssid ?: (const u8[ETH_ALEN]){},
 				  vif->addr);
-	if (changed & BSS_CHANGED_ASSOC)
-		dev_info(&dev->pdev->dev, "%s\n",
-			 vif->cfg.assoc ? "associated" : "disassociated");
+		/* station.md "Beacon timing": at join */
+		if (info->bssid && !is_zero_ether_addr(info->bssid))
+			bcm4360_set_pretbtt(dev, 0x400);
+	}
+	if (!(changed & BSS_CHANGED_ASSOC))
+		return;
+	if (vif->cfg.assoc) {
+		u64 before = bcm4360_tsf_read(dev);
+
+		/* station.md "Beacon timing": at association */
+		if (info->sync_tsf)
+			bcm4360_tsf_adopt(dev, info->sync_tsf, info->beacon_int);
+		if (info->dtim_period)
+			bcm4360_set_dtim(dev, info->dtim_period);
+		dev->bcn_seen = 0;
+		dev_info(&dev->pdev->dev,
+			 "associated: beacon interval %u TU, DTIM period %u, TSF %s (moved by %lld s)\n",
+			 info->beacon_int, info->dtim_period,
+			 info->sync_tsf ? "adopted" : "not adopted: no timestamp",
+			 div_s64((s64)(info->sync_tsf - before), 1000000));
+	} else {
+		dev_info(&dev->pdev->dev,
+			 "disassociated; %u own beacons, timestamp - TSF %lld..%lld us\n",
+			 dev->bcn_seen, dev->bcn_dmin, dev->bcn_dmax);
+	}
+}
+
+static u64 bcm4360_op_get_tsf(struct ieee80211_hw *hw,
+			      struct ieee80211_vif *vif)
+{
+	return bcm4360_tsf_read(hw_dev(hw));
 }
 
 /* chanspec.md: 20 MHz, or 40 MHz by centre channel and sideband */
@@ -541,6 +620,7 @@ static const struct ieee80211_ops bcm4360_ops = {
 	.config			= bcm4360_op_config,
 	.configure_filter	= bcm4360_op_configure_filter,
 	.bss_info_changed	= bcm4360_op_bss_info_changed,
+	.get_tsf		= bcm4360_op_get_tsf,
 	.add_chanctx		= ieee80211_emulate_add_chanctx,
 	.remove_chanctx		= ieee80211_emulate_remove_chanctx,
 	.change_chanctx		= ieee80211_emulate_change_chanctx,

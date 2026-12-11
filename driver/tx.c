@@ -43,7 +43,11 @@
 #define  TXR_PLCP	0x06
 #define  TXR_RATE	0x0e
 #define  TXR_FLAGS	0x10
+#define   TXR_PROT_OFDM	BIT(0)
+#define   TXR_RTS	BIT(2)
+#define   TXR_CTS_SELF	BIT(3)
 #define   TXR_LAST	BIT(5)
+#define   TXR_PROT_SIG(s) (((s) & 0xf) << 8)
 
 #define TXC0_CCK	0
 #define TXC0_OFDM	1
@@ -123,9 +127,27 @@ static u8 mac_hdr_len(u16 fc)
 	}
 }
 
+/*
+ * tx.md "Entry flags" for protection @prot (BCM4360_PROT_*): the
+ * protection frame's kind, modulation and PLCP SIGNAL value.
+ */
+static u16 prot_flags(unsigned int prot)
+{
+	u8 rate = prot & BCM4360_PROT_RATE;
+	int i = rate_index(ofdm_rates, ARRAY_SIZE(ofdm_rates), rate);
+	u16 f;
+
+	if (!rate)
+		return 0;
+	f = prot & BCM4360_PROT_CTS_SELF ? TXR_CTS_SELF : TXR_RTS;
+	if (i >= 0)
+		return f | TXR_PROT_OFDM | TXR_PROT_SIG(ofdm_code[i]);
+	return f | TXR_PROT_SIG(rate * 5);	/* CCK: rate in 100 kbit/s */
+}
+
 /* tx.md "Rate entry" and "PHY TX control words": one 20 MHz entry */
 static int build_rate_entry(struct bcm4360_dev *dev, u8 *r, u8 rate,
-			    unsigned int len)
+			    unsigned int len, unsigned int prot)
 {
 	bool cck = rate_index(cck_rates, ARRAY_SIZE(cck_rates), rate) >= 0;
 	int idx = cck ? rate_index(cck_rates, ARRAY_SIZE(cck_rates), rate)
@@ -138,16 +160,19 @@ static int build_rate_entry(struct bcm4360_dev *dev, u8 *r, u8 rate,
 	put_unaligned_le16((dev->chanspec >> 8) & 7, r + TXR_CTL1);
 	put_unaligned_le16(idx, r + TXR_CTL2);
 	put_unaligned_le16(rate, r + TXR_RATE);
+	put_unaligned_le16(prot_flags(prot), r + TXR_FLAGS);
 	return 0;
 }
 
 /*
  * @rates: @nent rates in 500 kbit/s, tried in order. One entry gives the
  * fixed-rate form, two wl's rate-selected form (tx.md "TX header" 0x04).
+ * @prot: protection for every entry (BCM4360_PROT_*), 0 for none.
  */
 static int build_txh(struct bcm4360_dev *dev, u8 *h, const u8 *frame,
 		     unsigned int len, unsigned int fifo, unsigned int slot,
-		     const u8 *rates, unsigned int nent, bool ack)
+		     const u8 *rates, unsigned int nent, bool ack,
+		     unsigned int prot)
 {
 	u16 fc = get_unaligned_le16(frame);
 	u16 macctl = TXH_FIRST_FRAG;
@@ -156,10 +181,9 @@ static int build_txh(struct bcm4360_dev *dev, u8 *h, const u8 *frame,
 	memset(h, 0, BCM4360_TXH_LEN);
 	for (e = 0; e < nent; e++)
 		if (build_rate_entry(dev, h + TXH_RATE0 + e * TXH_RATE_LEN,
-				     rates[e], len + 4))
+				     rates[e], len + 4, prot))
 			return -EINVAL;
-	put_unaligned_le16(TXR_LAST, h + TXH_RATE0 + (nent - 1) * TXH_RATE_LEN +
-			   TXR_FLAGS);
+	h[TXH_RATE0 + (nent - 1) * TXH_RATE_LEN + TXR_FLAGS] |= TXR_LAST;
 
 	if (ack)
 		macctl |= TXH_EXPECT_ACK;
@@ -222,12 +246,12 @@ bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo)
 
 /*
  * Queue one frame (802.11 header and body, no FCS) with @nent (1 or 2)
- * rates from @rates. @cookie is handed back
+ * rates from @rates and protection @prot. @cookie is handed back
  * by bcm4360_tx_status(). Caller holds tx_lock.
  */
 int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 		     const u8 *frame, unsigned int len, const u8 *rates,
-		     unsigned int nent, bool ack)
+		     unsigned int nent, bool ack, unsigned int prot)
 {
 	struct bcm4360_txq *q = &dev->txq[fifo];
 	unsigned int slot = q->wr;
@@ -245,7 +269,7 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 	if (nent < 1 || nent > 2)
 		return -EINVAL;
 	err = build_txh(dev, b + TOE_LEN, frame, len, fifo, slot, rates, nent,
-			ack);
+			ack, prot);
 	if (err)
 		return err;
 	memcpy(b + TX_PREFIX, frame, len);
