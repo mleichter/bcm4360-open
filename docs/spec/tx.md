@@ -2,7 +2,7 @@
 
 Status: draft, from the proprietary driver's transmit code (D11 core
 revision 42 branch) and the mmiotrace of a scan. Verified on hardware on
-5 GHz (see "Verification"); 2.4 GHz open. Builds on [rx.md](rx.md) (DMA descriptors, interrupts) and
+2.4 and 5 GHz (see "Verification"). Builds on [rx.md](rx.md) (DMA descriptors, interrupts) and
 [bring-up.md](bring-up.md) phase 8c (ring allocation, engine enable).
 
 ## Overview
@@ -214,3 +214,11 @@ per step, one core, 6 Mbit/s OFDM on 5 GHz and 1 Mbit/s CCK on 2.4 GHz:
 - Same steps at 6 Mbit/s OFDM: again only the distant access point
   answered, at index 24 (2 responses, −88 to −87 dBm). The rate is not
   the reason.
+- Receive-only check on channel 1: all three access points there are
+  distant (beacons at −79 to −91 dBm, none with a hidden SSID); the
+  strong signal seen earlier did not come from an access point. Compared
+  with channel 44 (access points at about −57 dBm, first answer at index
+  80), the access points on channel 1 are about 28 dB weaker and needed
+  56 index steps more, consistent with about 0.5 dB per index step
+  (inferred). Transmission on 2.4 GHz works; the 2.4 GHz gain table is
+  not unusually weak.

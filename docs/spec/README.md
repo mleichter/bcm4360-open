@@ -15,7 +15,7 @@ Work in progress. Each file documents one hardware area.
 | [phy-init.md](phy-init.md) | AC-PHY initialisation sequence | draft |
 | [phy-tables.md](phy-tables.md) | PHY table sets and their file format | draft, verified against trace |
 | [rx.md](rx.md) | Receive path: RX DMA, descriptors, RX header, MAC control bits | draft, receiving verified on hardware |
-| [tx.md](tx.md) | Transmit path: TX FIFOs, TX header, PHY TX control, PLCP, TX status, fixed TX power | draft, transmit verified on 5 GHz |
+| [tx.md](tx.md) | Transmit path: TX FIFOs, TX header, PHY TX control, PLCP, TX status, fixed TX power | draft, transmit verified on 2.4 and 5 GHz |
 
 Conventions: register numbers in hex. "PHY reg" means the AC-PHY register space,
 "radio reg" the 2069 radio register space; both are reached indirectly (see
