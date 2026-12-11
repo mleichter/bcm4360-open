@@ -7,8 +7,8 @@ hardware. Builds on [rx.md](rx.md) (DMA descriptors, interrupts) and
 
 ## Overview
 
-A frame is queued by writing a 124-byte TX header followed by the 802.11
-frame (without FCS; the hardware appends it) into a DMA buffer, describing
+A frame is queued by writing a 4-byte offload header, a 124-byte TX
+header and the 802.11 frame (without FCS; the hardware appends it) into a DMA buffer, describing
 the buffer in the ring of one of the TX FIFOs and advancing that engine's
 pointer. The microcode transmits it and reports the result in a TX status
 FIFO read through MAC registers `0x170`–`0x17c`.
@@ -52,6 +52,15 @@ After writing the descriptor, write the TX pointer register with the bus
 address of the next free descriptor (ring base + 16 × index). The engine
 transmits descriptors until its current position reaches the pointer; an
 engine whose pointer equals the ring base after enable is empty.
+
+## Offload header (4 bytes)
+
+wl puts a TCP-offload header in front of the TX header (its TX path adds it
+when the offload engine is present, as on this chip). Bit 0 of byte 0
+selects the long form (16 bytes) instead of the short one (4 bytes). wl
+uses the short form with byte 0 = `0x02` and bytes 1–3 = 0. The hardware
+always expects it: without it the TX header is read 4 bytes too far on
+(observed: TX status with frame ID 0 and suppression reason 4).
 
 ## TX header (124 bytes)
 

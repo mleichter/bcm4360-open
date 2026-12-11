@@ -2,7 +2,8 @@
 /*
  * Transmit path (spec: tx.md): TX rings, TX header and PLCP construction,
  * TX status. One buffer and one descriptor per frame; the frame is copied
- * behind its TX header into a preallocated coherent buffer.
+ * behind the offload header and the TX header into a preallocated
+ * coherent buffer.
  */
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
@@ -10,6 +11,9 @@
 #include <linux/unaligned.h>
 
 #include "bcm4360.h"
+
+#define TOE_LEN		4	/* tx.md "Offload header" */
+#define TX_PREFIX	(TOE_LEN + BCM4360_TXH_LEN)
 
 #define TXD_SOF		BIT(31)
 #define TXD_EOF		BIT(30)
@@ -216,16 +220,19 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 
 	if (bcm4360_tx_full(dev, fifo))
 		return -EBUSY;
-	if (len < 10 || BCM4360_TXH_LEN + len > BCM4360_TX_BUF_SIZE)
+	if (len < 10 || TX_PREFIX + len > BCM4360_TX_BUF_SIZE)
 		return -EINVAL;
-	err = build_txh(dev, b, frame, len, fifo, slot, rate, ack);
+	/* tx.md "Offload header": short form */
+	b[0] = 0x02;
+	b[1] = b[2] = b[3] = 0;
+	err = build_txh(dev, b + TOE_LEN, frame, len, fifo, slot, rate, ack);
 	if (err)
 		return err;
-	memcpy(b + BCM4360_TXH_LEN, frame, len);
+	memcpy(b + TX_PREFIX, frame, len);
 
 	d[0] = cpu_to_le32(TXD_SOF | TXD_EOF | TXD_IOC |
 			   (slot == BCM4360_TX_SLOTS - 1 ? TXD_EOT : 0));
-	d[1] = cpu_to_le32((BCM4360_TXH_LEN + len) & 0x7fff);
+	d[1] = cpu_to_le32((TX_PREFIX + len) & 0x7fff);
 	d[2] = cpu_to_le32(lower_32_bits(q->buf_dma[slot]));
 	d[3] = cpu_to_le32(DMA_ADDR_HI_PCIE);
 	q->skb[slot] = cookie;
