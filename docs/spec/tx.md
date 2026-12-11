@@ -1,0 +1,177 @@
+# Transmit path
+
+Status: draft, from the proprietary driver's transmit code (D11 core
+revision 42 branch) and the mmiotrace of a scan; not yet verified on
+hardware. Builds on [rx.md](rx.md) (DMA descriptors, interrupts) and
+[bring-up.md](bring-up.md) phase 8c (ring allocation, engine enable).
+
+## Overview
+
+A frame is queued by writing a 124-byte TX header followed by the 802.11
+frame (without FCS; the hardware appends it) into a DMA buffer, describing
+the buffer in the ring of one of the TX FIFOs and advancing that engine's
+pointer. The microcode transmits it and reports the result in a TX status
+FIFO read through MAC registers `0x170`–`0x17c`.
+
+## TX FIFOs and engines
+
+D11 revision 42 uses 64-bit DMA engines. TX engine *n* has its registers
+at `0x200` + `0x40`·*n*:
+
+| Offset | Register |
+|---|---|
+| `+0x00` | control |
+| `+0x04` | pointer: bus address (low 32 bits) of the descriptor after the last one posted |
+| `+0x08` / `+0x0c` | ring address low / high (bring-up phase 8c) |
+| `+0x10` | status 0: bits 0–12 offset of the current descriptor in the ring |
+| `+0x14` | status 1 |
+
+Control word fields (wl's TX init writes them before the enable bit):
+bits 6–7, 18–20, 21–23, 24–25 are engine parameters; bit 11 disables the
+descriptor parity check; bit 0 enables the engine. The observed running
+value is `0x03780841` (as phase 8c). wl rewrites the same value after a
+channel change (read-modify-write that leaves it unchanged here).
+
+FIFO use observed in the trace: management frames of a scan (probe
+requests) go to FIFO 3 (`0x2c0`); data frames to FIFO 1 (`0x240`). wl's
+FIFO to access-category map is (FIFO 0…3) → (BK, BE, VI, VO).
+
+## Descriptors
+
+16 bytes, the same layout as RX ([rx.md](rx.md)):
+
+| Word | Content |
+|---|---|
+| 0 | flags: bit 31 start of frame, bit 30 end of frame, bit 29 interrupt on completion, bit 28 end of table (last descriptor of the ring; the engine wraps to the first) |
+| 1 | buffer length, bits 0–14 |
+| 2 | buffer bus address, low word |
+| 3 | buffer bus address, high word: `0x80000000` |
+
+A frame in one buffer uses one descriptor with bits 31, 30 and 29 set.
+After writing the descriptor, write the TX pointer register with the bus
+address of the next free descriptor (ring base + 16 × index). The engine
+transmits descriptors until its current position reaches the pointer; an
+engine whose pointer equals the ring base after enable is empty.
+
+## TX header (124 bytes)
+
+Little-endian 16-bit fields unless noted. Everything not listed is 0.
+
+| Offset | Field |
+|---|---|
+| `0x00` | 0 |
+| `0x02` | MAC TX control (below) |
+| `0x04` | `0x0002` for a frame sent at a fixed rate with one rate entry (wl's path for management frames and any frame with an explicitly set rate); bit 2 is added for VHT rates |
+| `0x06` | chanspec the frame is sent on (the current one) |
+| `0x08` | byte: length of the 802.11 MAC header: control frames 16, management 24, data 24 (30 with four addresses), +2 for QoS data |
+| `0x0a` | frame length including the 4-byte FCS |
+| `0x0c` | frame ID: bits 0–2 TX FIFO, bits 5–8 fragment number, bits 9–14 a sequence counter chosen by the driver; returned in the TX status |
+| `0x0e` | copy of the frame's sequence control field |
+| `0x10` | lifetime-related value, used only with MAC TX control bit 12 |
+| `0x14`–`0x63` | rate entries, up to four of 20 bytes, tried in order; entry 0 at `0x14` |
+| `0x64`–`0x7b` | A-MPDU related, 0 otherwise |
+
+MAC TX control (`0x02`):
+
+| Bit | Meaning |
+|---|---|
+| 7 | expect an acknowledgement: set for frames whose receiver address is unicast, unless the frame asks for no ACK |
+| 9 | beacon (wl sets it when frame control byte 0 is `0x80`) |
+| 11 | the hardware assigns the sequence number (wl: all frames except QoS data and control frames; the frame's sequence number field then holds only the fragment number) |
+| 12 | value at `0x10` valid |
+| 14 | first fragment of the frame (wl sets it for fragment 0) |
+
+Rate entry (offsets relative to the entry):
+
+| Offset | Field |
+|---|---|
+| `+0x00` | PHY TX control 0 (below) |
+| `+0x02` | PHY TX control 1 |
+| `+0x04` | PHY TX control 2 |
+| `+0x06` | PLCP header, 6 bytes (below) |
+| `+0x0e` | rate in units of 500 kbit/s |
+| `+0x10` | entry flags: bit 5 = last entry used; bits for RTS/CTS protection (0 without protection) |
+
+## PHY TX control words (AC-PHY)
+
+**Control 0:**
+
+| Bits | Meaning |
+|---|---|
+| 0–1 | frame format: 0 CCK, 1 OFDM, 2 HT, 3 VHT |
+| 2 | always 1 |
+| 3 | set for STBC frames |
+| 4 | LDPC coding |
+| 6–9 | mask of the transmit cores |
+| 14–15 | frame bandwidth: 0 = 20, 1 = 40, 2 = 80, 3 = 160 MHz |
+
+**Control 1:** bits 3–8 a per-rate power offset (0 = none), bits 0–2 the
+position of the frame inside a wider channel: the chanspec's sideband
+field (bits 8–10) shifted right by log2(frame width / 20 MHz). A 20 MHz
+frame in a 20 MHz channel gets 0.
+
+**Control 2:** for CCK the rate's index in (1, 2, 5.5, 11 Mbit/s); for
+OFDM in (6, 9, 12, 18, 24, 36, 48, 54 Mbit/s); for HT the MCS; for VHT
+(number of streams − 1) << 4 | MCS. Bit 6 = short guard interval.
+
+## PLCP header
+
+The six bytes at entry offset `+0x06` are the frame's PLCP header as
+defined by IEEE 802.11, with fields the PHY computes left 0. *L* is the
+frame length including FCS.
+
+- **OFDM:** bits 0–3 the SIGNAL rate code (6, 9, 12, 18, 24, 36, 48,
+  54 Mbit/s → `0xb`, `0xf`, `0xa`, `0xe`, `0x9`, `0xd`, `0x8`, `0xc`),
+  bits 5–16 *L*; bytes 3–5 = 0.
+- **CCK:** byte 0 SIGNAL = rate in units of 100 kbit/s; byte 1 SERVICE =
+  `0x04` (locked clocks), plus `0x80` (length extension) at 11 Mbit/s when
+  rounding added 8 or more bit-times; bytes 2–3 LENGTH = transmit time in
+  µs (1 Mbit/s: 8·*L*; 2: 4·*L*; 5.5: ⌈16·*L*/11⌉; 11: ⌈8·*L*/11⌉);
+  bytes 4–5 (CRC) = 0.
+
+## TX status
+
+MAC interrupt status (`0x128`) bit 29 signals TX status; writing the bit
+back clears it (wl: mask `0x12c` written to 0 while handling, as for
+receive). Each status is two packages of four words, read in the order
+`0x170`, `0x174`, `0x178`, `0x17c`, twice. A package is valid when bit 0
+of its first word is set; wl stops when the first word has bit 0 clear or
+reads `0xffffffff`.
+
+Package 1:
+
+| Word | Bits | Meaning |
+|---|---|---|
+| 0 | 0 | valid |
+| 0 | 2, 3 | status flags (wl's meaning not determined) |
+| 0 | 4–7 | suppression reason (0 = not suppressed) |
+| 0 | 8–14, 15 | acknowledgement (inferred): wl treats the frame as acknowledged if the 7-bit field is greater than 1 or bit 15 is set |
+| 0 | 16–31 | frame ID from TX header `0x0c` |
+| 1 | 0–15, 16–23 | further values (wl copies them; meaning todo) |
+| 2, 3 | bytes | transmit attempts per rate entry: the sum of bytes 0 and 2 of words 2 and 3 is the total number of transmissions |
+
+Package 2: word 0 bit 0 = valid, bits 16–23 and 24–31 two further values;
+words 1–3 copied by wl.
+
+Observed (scan, broadcast probe request in FIFO 3, frame ID 3): package 1
+`0x00030103 0x00000001 0x00000001 0x00000000`, package 2 `0x00000001 0 0
+0x99900006`: one transmission, no acknowledgement expected.
+
+After a status the driver may reclaim the descriptors of that frame; the
+TX engine's status 0 gives its current position.
+
+## Transmit power
+
+Without the per-rate power targets (SPROM and regulatory limits, not yet
+specified) the open driver transmits with a fixed TX gain, as wl does for
+its fixed-index test mode:
+
+1. Disable hardware TX power control: `PHY[0x070]` bits 13–15 = 0
+   ([chanset.md](chanset.md) step 5.13).
+2. Set the TX gain by index for every core ([chanset.md](chanset.md) "TX
+   gain by index") with the chosen index.
+
+Higher indices mean lower gain: in both TX gain tables (2.4 and 5 GHz) the
+gain fields and the baseband multiplier fall monotonically towards index
+127. wl starts at index 64 with power control on. A channel set must keep
+power control off in this mode (step 5.15 restores it otherwise).

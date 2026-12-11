@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Transmit path (spec: tx.md): TX rings, TX header and PLCP construction,
+ * TX status. One buffer and one descriptor per frame; the frame is copied
+ * behind its TX header into a preallocated coherent buffer.
+ */
+#include <linux/delay.h>
+#include <linux/dma-mapping.h>
+#include <linux/ieee80211.h>
+#include <linux/unaligned.h>
+
+#include "bcm4360.h"
+
+#define TXD_SOF		BIT(31)
+#define TXD_EOF		BIT(30)
+#define TXD_IOC		BIT(29)
+#define TXD_EOT		BIT(28)
+
+#define DMA_TXPTR	0x04
+#define DMA_STAT0	0x10
+#define  DMA_STAT0_STATE 0xf0000000
+
+/* tx.md "TX header" */
+#define TXH_MACCTL	0x02
+#define  TXH_EXPECT_ACK	BIT(7)
+#define  TXH_HW_SEQ	BIT(11)
+#define  TXH_FIRST_FRAG	BIT(14)
+#define TXH_FIXED	0x04
+#define TXH_CHANSPEC	0x06
+#define TXH_HDRLEN	0x08
+#define TXH_FRAMELEN	0x0a
+#define TXH_FRAMEID	0x0c
+#define TXH_SEQ		0x0e
+#define TXH_RATE0	0x14
+#define  TXR_CTL0	0x00
+#define  TXR_CTL1	0x02
+#define  TXR_CTL2	0x04
+#define  TXR_PLCP	0x06
+#define  TXR_RATE	0x0e
+#define  TXR_FLAGS	0x10
+#define   TXR_LAST	BIT(5)
+
+#define TXC0_CCK	0
+#define TXC0_OFDM	1
+#define TXC0_ONE	BIT(2)
+#define TXC0_CORES(m)	((m) << 6)
+
+static const u8 cck_rates[] = { 2, 4, 11, 22 };
+static const u8 ofdm_rates[] = { 12, 18, 24, 36, 48, 72, 96, 108 };
+static const u8 ofdm_code[] = { 0xb, 0xf, 0xa, 0xe, 0x9, 0xd, 0x8, 0xc };
+
+static int rate_index(const u8 *t, int n, u8 rate)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		if (t[i] == rate)
+			return i;
+	return -1;
+}
+
+/* tx.md "PLCP header"; rate in 500 kbit/s, len including FCS */
+static int build_plcp(u8 *p, u8 rate, unsigned int len)
+{
+	int i;
+
+	memset(p, 0, 6);
+	i = rate_index(ofdm_rates, ARRAY_SIZE(ofdm_rates), rate);
+	if (i >= 0) {
+		u32 v = ofdm_code[i] | (len & 0xfff) << 5;
+
+		p[0] = v;
+		p[1] = v >> 8;
+		p[2] = v >> 16;
+		return 0;
+	}
+	if (rate_index(cck_rates, ARRAY_SIZE(cck_rates), rate) >= 0) {
+		unsigned int us;
+		u8 svc = 0x04;
+
+		switch (rate) {
+		case 2:
+			us = 8 * len;
+			break;
+		case 4:
+			us = 4 * len;
+			break;
+		case 11:
+			us = DIV_ROUND_UP(16 * len, 11);
+			break;
+		default:
+			us = DIV_ROUND_UP(8 * len, 11);
+			if (us * 11 - 8 * len >= 8)
+				svc |= 0x80;
+			break;
+		}
+		p[0] = rate * 5;
+		p[1] = svc;
+		p[2] = us;
+		p[3] = us >> 8;
+		return 0;
+	}
+	return -EINVAL;
+}
+
+/* tx.md: 802.11 MAC header length as wl puts it at TX header 0x08 */
+static u8 mac_hdr_len(u16 fc)
+{
+	switch (fc & IEEE80211_FCTL_FTYPE) {
+	case IEEE80211_FTYPE_CTL:
+		return 16;
+	case IEEE80211_FTYPE_DATA:
+		return ((fc & (IEEE80211_FCTL_TODS | IEEE80211_FCTL_FROMDS)) ==
+			(IEEE80211_FCTL_TODS | IEEE80211_FCTL_FROMDS) ? 30 : 24) +
+		       (fc & IEEE80211_STYPE_QOS_DATA ? 2 : 0);
+	default:
+		return 24;
+	}
+}
+
+static int build_txh(struct bcm4360_dev *dev, u8 *h, const u8 *frame,
+		     unsigned int len, unsigned int fifo, unsigned int slot,
+		     u8 rate, bool ack)
+{
+	u16 fc = get_unaligned_le16(frame);
+	u16 cs = dev->chanspec, macctl = TXH_FIRST_FRAG;
+	u8 *r = h + TXH_RATE0;
+	bool cck = rate_index(cck_rates, ARRAY_SIZE(cck_rates), rate) >= 0;
+	int idx;
+
+	memset(h, 0, BCM4360_TXH_LEN);
+	if (build_plcp(r + TXR_PLCP, rate, len + 4))
+		return -EINVAL;
+	idx = cck ? rate_index(cck_rates, ARRAY_SIZE(cck_rates), rate)
+		  : rate_index(ofdm_rates, ARRAY_SIZE(ofdm_rates), rate);
+
+	if (ack)
+		macctl |= TXH_EXPECT_ACK;
+	if ((fc & IEEE80211_FCTL_FTYPE) != IEEE80211_FTYPE_CTL &&
+	    !((fc & IEEE80211_FCTL_FTYPE) == IEEE80211_FTYPE_DATA &&
+	      (fc & IEEE80211_STYPE_QOS_DATA)))
+		macctl |= TXH_HW_SEQ;
+	put_unaligned_le16(macctl, h + TXH_MACCTL);
+	put_unaligned_le16(0x0002, h + TXH_FIXED);
+	put_unaligned_le16(cs, h + TXH_CHANSPEC);
+	h[TXH_HDRLEN] = mac_hdr_len(fc);
+	put_unaligned_le16(len + 4, h + TXH_FRAMELEN);
+	put_unaligned_le16((slot << 9 & 0x7e00) | (fifo & 7), h + TXH_FRAMEID);
+	if (len >= 24 && (fc & IEEE80211_FCTL_FTYPE) != IEEE80211_FTYPE_CTL)
+		put_unaligned_le16(get_unaligned_le16(frame + 22), h + TXH_SEQ);
+
+	/* tx.md "PHY TX control words": 20 MHz frame on core 0 */
+	put_unaligned_le16((cck ? TXC0_CCK : TXC0_OFDM) | TXC0_ONE |
+			   TXC0_CORES(1), r + TXR_CTL0);
+	put_unaligned_le16((cs >> 8) & 7, r + TXR_CTL1);
+	put_unaligned_le16(idx, r + TXR_CTL2);
+	put_unaligned_le16(rate, r + TXR_RATE);
+	put_unaligned_le16(TXR_LAST, r + TXR_FLAGS);
+	return 0;
+}
+
+/* --- rings --- */
+
+int bcm4360_tx_ring_start(struct bcm4360_dev *dev, unsigned int fifo)
+{
+	struct bcm4360_txq *q = &dev->txq[fifo];
+	u16 e = D11_DMA_TX(fifo);
+	unsigned int i;
+
+	for (i = 0; i < BCM4360_TX_SLOTS; i++) {
+		if (!q->buf[i]) {
+			q->buf[i] = dmam_alloc_coherent(&dev->pdev->dev,
+							BCM4360_TX_BUF_SIZE,
+							&q->buf_dma[i], GFP_KERNEL);
+			if (!q->buf[i])
+				return -ENOMEM;
+		}
+		q->skb[i] = NULL;
+	}
+	memset(dev->tx[fifo].cpu, 0, BCM4360_RING_BYTES);
+
+	d11_write32(dev, e + DMA_CTL, 0);
+	for (i = 0; i < 1000; i++) {
+		if (!(d11_read32(dev, e + DMA_STAT0) & DMA_STAT0_STATE))
+			break;
+		udelay(10);
+	}
+	d11_write32(dev, e + DMA_CTL, DMA_TX_CTL_INIT);
+	d11_write32(dev, e + DMA_ADDR_LO, lower_32_bits(dev->tx[fifo].dma));
+	d11_write32(dev, e + DMA_ADDR_HI, DMA_ADDR_HI_PCIE);
+	d11_write32(dev, e + DMA_TXPTR, lower_32_bits(dev->tx[fifo].dma));
+	d11_write32(dev, e + DMA_CTL, DMA_TX_CTL_ON);
+	q->wr = q->rd = 0;
+	return 0;
+}
+
+bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo)
+{
+	struct bcm4360_txq *q = &dev->txq[fifo];
+
+	return (q->wr + 1) % BCM4360_TX_SLOTS == q->rd;
+}
+
+/*
+ * Queue one frame (802.11 header and body, no FCS). @cookie is handed back
+ * by bcm4360_tx_status(). Caller holds tx_lock.
+ */
+int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
+		     const u8 *frame, unsigned int len, u8 rate, bool ack)
+{
+	struct bcm4360_txq *q = &dev->txq[fifo];
+	unsigned int slot = q->wr;
+	__le32 *d = (__le32 *)dev->tx[fifo].cpu + 4 * slot;
+	u8 *b = q->buf[slot];
+	int err;
+
+	if (bcm4360_tx_full(dev, fifo))
+		return -EBUSY;
+	if (len < 10 || BCM4360_TXH_LEN + len > BCM4360_TX_BUF_SIZE)
+		return -EINVAL;
+	err = build_txh(dev, b, frame, len, fifo, slot, rate, ack);
+	if (err)
+		return err;
+	memcpy(b + BCM4360_TXH_LEN, frame, len);
+
+	d[0] = cpu_to_le32(TXD_SOF | TXD_EOF | TXD_IOC |
+			   (slot == BCM4360_TX_SLOTS - 1 ? TXD_EOT : 0));
+	d[1] = cpu_to_le32((BCM4360_TXH_LEN + len) & 0x7fff);
+	d[2] = cpu_to_le32(lower_32_bits(q->buf_dma[slot]));
+	d[3] = cpu_to_le32(DMA_ADDR_HI_PCIE);
+	q->skb[slot] = cookie;
+	q->wr = (slot + 1) % BCM4360_TX_SLOTS;
+	wmb();	/* buffer and descriptor before the pointer */
+	d11_write32(dev, D11_DMA_TX(fifo) + DMA_TXPTR,
+		    lower_32_bits(dev->tx[fifo].dma) + 16 * q->wr);
+	return 0;
+}
+
+/*
+ * tx.md "TX status": read all pending status entries and complete the
+ * frames they name. Returns the number processed. Caller holds tx_lock.
+ */
+int bcm4360_tx_status(struct bcm4360_dev *dev,
+		      void (*done)(struct bcm4360_dev *dev, void *cookie,
+				   const struct bcm4360_txs *s))
+{
+	struct bcm4360_txs s;
+	int n = 0, i;
+
+	for (;;) {
+		u32 w[8];
+		unsigned int fifo, slot;
+		struct bcm4360_txq *q;
+
+		w[0] = d11_read32(dev, D11_TXSTATUS);
+		if (w[0] == ~0U || !(w[0] & 1))
+			break;
+		for (i = 1; i < 8; i++)
+			w[i] = d11_read32(dev, D11_TXSTATUS + 4 * (i % 4));
+		if (dev->txs_logged < 16) {
+			dev->txs_logged++;
+			dev_info(&dev->pdev->dev, "tx status %08x %08x %08x %08x / %08x %08x %08x %08x\n",
+				 w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+		}
+		n++;
+		if (!(w[4] & 1))
+			continue;	/* wl drops a status without package 2 */
+
+		s.frameid = w[0] >> 16;
+		s.supr = (w[0] >> 4) & 0xf;
+		s.acked = ((w[0] >> 8) & 0x7f) > 1 || (w[0] & BIT(15));
+		s.attempts = (w[2] & 0xff) + ((w[2] >> 16) & 0xff) +
+			     (w[3] & 0xff) + ((w[3] >> 16) & 0xff);
+
+		fifo = s.frameid & 7;
+		slot = (s.frameid >> 9) & 0x3f;
+		if (fifo >= BCM4360_TX_RINGS || slot >= BCM4360_TX_SLOTS) {
+			dev_warn_ratelimited(&dev->pdev->dev,
+					     "tx status for unknown frame id %04x\n",
+					     s.frameid);
+			continue;
+		}
+		q = &dev->txq[fifo];
+		/* frames complete in order: everything before slot is done too */
+		while (q->rd != q->wr) {
+			unsigned int r = q->rd;
+			void *c = q->skb[r];
+
+			q->skb[r] = NULL;
+			q->rd = (r + 1) % BCM4360_TX_SLOTS;
+			if (r == slot) {
+				done(dev, c, &s);
+				break;
+			}
+			done(dev, c, NULL);
+		}
+	}
+	return n;
+}
+
+/* Drop all queued frames (MAC suspended). Caller holds tx_lock. */
+void bcm4360_tx_flush(struct bcm4360_dev *dev,
+		      void (*done)(struct bcm4360_dev *dev, void *cookie,
+				   const struct bcm4360_txs *s))
+{
+	unsigned int f;
+
+	for (f = 0; f < BCM4360_TX_RINGS; f++) {
+		struct bcm4360_txq *q = &dev->txq[f];
+
+		d11_write32(dev, D11_DMA_TX(f) + DMA_CTL, 0);
+		while (q->rd != q->wr) {
+			void *c = q->skb[q->rd];
+
+			q->skb[q->rd] = NULL;
+			q->rd = (q->rd + 1) % BCM4360_TX_SLOTS;
+			done(dev, c, NULL);
+		}
+	}
+}

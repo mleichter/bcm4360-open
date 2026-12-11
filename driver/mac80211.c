@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * mac80211 glue, monitor mode only (spec: rx.md). Frames are received by
- * interrupt and handed to mac80211 with their FCS; nothing is transmitted.
+ * mac80211 glue, monitor mode only (spec: rx.md, tx.md). Frames are
+ * received by interrupt and handed to mac80211 with their FCS. Injected
+ * frames are transmitted only with tx=1, at a fixed low TX gain.
  */
 #include <linux/crc32.h>
 #include <linux/etherdevice.h>
@@ -10,6 +11,16 @@
 #include <net/mac80211.h>
 
 #include "bcm4360.h"
+
+static bool tx;
+module_param(tx, bool, 0444);
+MODULE_PARM_DESC(tx, "allow transmitting (stage 16; default off: frames are dropped)");
+
+static int txidx = 127;
+module_param(txidx, int, 0644);
+MODULE_PARM_DESC(txidx, "fixed TX gain index 64-127, higher = lower power (applied at interface up)");
+
+#define BCM4360_IRQS		(IRQ_DMA | IRQ_TXSTATUS)
 
 #define PCI_INT_MASK		0x94	/* rx.md "Host interrupt routing" */
 #define PCI_INT_MASK_CORE(i)	BIT(8 + (i))
@@ -71,13 +82,23 @@ static int plcp_rate_idx(const u8 *plcp, bool g5)
 
 /* --- receive --- */
 
+/* control channel of a 20 or 40 MHz chanspec (chanspec.md) */
+static int chanspec_ctl(u16 cs)
+{
+	int ch = cs & 0xff;
+
+	if ((cs & 0x3800) == 0x1800)
+		ch += (cs & 0x0700) ? 2 : -2;
+	return ch;
+}
+
 static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 {
 	struct ieee80211_rx_status *st;
 	u16 cs = get_unaligned_le16(buf + 0x16);
 	u16 st1 = get_unaligned_le16(buf + 0x10);
 	bool g5 = (cs & 0xc000) == 0xc000;
-	int ch = cs & 0xff, sig = S8_MIN, i;
+	int ch = chanspec_ctl(cs), sig = S8_MIN, i;
 	const u8 *f, *plcp;
 	struct sk_buff *skb;
 	unsigned int len;
@@ -93,9 +114,6 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 
 	st = IEEE80211_SKB_RXCB(skb);
 	memset(st, 0, sizeof(*st));
-	/* chanspec.md: 40 MHz holds the centre channel; control by sideband */
-	if ((cs & 0x3800) == 0x1800)
-		ch += (cs & 0x0700) ? 2 : -2;
 	st->band = g5 ? NL80211_BAND_5GHZ : NL80211_BAND_2GHZ;
 	st->freq = ieee80211_channel_to_frequency(ch, st->band);
 	st->rate_idx = plcp_rate_idx(plcp, g5);
@@ -122,37 +140,111 @@ static irqreturn_t bcm4360_isr(int irq, void *data)
 	if (!READ_ONCE(dev->irq_on))
 		return IRQ_NONE;
 	r = d11_read32(dev, D11_IRQ_REASON);
-	if (r == ~0U || !(r & IRQ_DMA))
+	if (r == ~0U || !(r & BCM4360_IRQS))
 		return IRQ_NONE;
 	d11_write32(dev, D11_IRQ_MASK, 0);	/* as wl: masked while handled */
 	return IRQ_WAKE_THREAD;
+}
+
+/* --- transmit (tx.md) --- */
+
+static void tx_done(struct bcm4360_dev *dev, void *cookie,
+		    const struct bcm4360_txs *s)
+{
+	struct sk_buff *skb = cookie;
+	struct ieee80211_tx_info *info;
+
+	if (!skb)
+		return;
+	info = IEEE80211_SKB_CB(skb);
+	ieee80211_tx_info_clear_status(info);
+	if (s) {
+		info->status.rates[0].count = s->attempts;
+		if (s->acked && !(info->flags & IEEE80211_TX_CTL_NO_ACK))
+			info->flags |= IEEE80211_TX_STAT_ACK;
+	}
+	ieee80211_tx_status_irqsafe(dev->hw, skb);
+}
+
+/*
+ * Transmitting is limited to channels without radar detection or other
+ * restrictions in common regulatory domains: 2.4 GHz 1-11, 5 GHz 36-48.
+ */
+static bool tx_channel_ok(u16 cs)
+{
+	int ch = chanspec_ctl(cs);
+
+	if ((cs & 0xc000) == 0xc000)
+		return ch >= 36 && ch <= 48;
+	return ch >= 1 && ch <= 11;
+}
+
+static void bcm4360_op_tx(struct ieee80211_hw *hw,
+			  struct ieee80211_tx_control *control,
+			  struct sk_buff *skb)
+{
+	struct bcm4360_dev *dev = hw_dev(hw);
+	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
+	struct ieee80211_hdr *h = (void *)skb->data;
+	bool g5 = (dev->chanspec & 0xc000) == 0xc000;
+	unsigned int fifo;
+	bool ack;
+	int err;
+
+	if (!tx || !dev->started || !tx_channel_ok(dev->chanspec) ||
+	    skb->len < 10) {
+		dev_info_once(&dev->pdev->dev,
+			      "dropping frames: transmit disabled (tx=0) or channel not allowed\n");
+		ieee80211_free_txskb(hw, skb);
+		return;
+	}
+	fifo = ieee80211_is_data(h->frame_control) ? BCM4360_TX_FIFO_DATA
+						    : BCM4360_TX_FIFO_MGMT;
+	ack = !(info->flags & IEEE80211_TX_CTL_NO_ACK) &&
+	      !is_multicast_ether_addr(h->addr1) &&
+	      !ieee80211_is_ctl(h->frame_control);
+
+	spin_lock_bh(&dev->tx_lock);
+	/* lowest mandatory rate: 1 Mbit/s CCK, or 6 Mbit/s OFDM on 5 GHz */
+	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len,
+			       g5 ? 12 : 2, ack);
+	if (!err && bcm4360_tx_full(dev, fifo))
+		ieee80211_stop_queues(hw);
+	spin_unlock_bh(&dev->tx_lock);
+	if (err) {
+		dev_warn_ratelimited(&dev->pdev->dev, "tx: error %d\n", err);
+		ieee80211_free_txskb(hw, skb);
+	}
 }
 
 static irqreturn_t bcm4360_isr_thread(int irq, void *data)
 {
 	struct bcm4360_dev *dev = data;
 	int n, budget = 8;
+	u32 r;
 
-	d11_write32(dev, D11_IRQ_REASON, IRQ_DMA);
-	d11_write32(dev, D11_FIFO0_INTSTAT, FIFO_INT_RX);
-	do {
-		n = bcm4360_rx_poll(dev, rx_deliver, NULL);
-	} while (n > 0 && --budget);
-	if (n < 0)
-		dev_err_ratelimited(&dev->pdev->dev, "rx: ring position out of range\n");
+	r = d11_read32(dev, D11_IRQ_REASON) & BCM4360_IRQS;
+	d11_write32(dev, D11_IRQ_REASON, r);
+	if (r & IRQ_DMA) {
+		d11_write32(dev, D11_FIFO0_INTSTAT, FIFO_INT_RX);
+		do {
+			n = bcm4360_rx_poll(dev, rx_deliver, NULL);
+		} while (n > 0 && --budget);
+		if (n < 0)
+			dev_err_ratelimited(&dev->pdev->dev, "rx: ring position out of range\n");
+	}
+	if (r & IRQ_TXSTATUS) {
+		spin_lock_bh(&dev->tx_lock);
+		bcm4360_tx_status(dev, tx_done);
+		spin_unlock_bh(&dev->tx_lock);
+		ieee80211_wake_queues(dev->hw);
+	}
 	if (READ_ONCE(dev->irq_on))
-		d11_write32(dev, D11_IRQ_MASK, IRQ_DMA);
+		d11_write32(dev, D11_IRQ_MASK, BCM4360_IRQS);
 	return IRQ_HANDLED;
 }
 
 /* --- mac80211 ops --- */
-
-static void bcm4360_op_tx(struct ieee80211_hw *hw,
-			  struct ieee80211_tx_control *control,
-			  struct sk_buff *skb)
-{
-	ieee80211_free_txskb(hw, skb);	/* transmitting is not implemented */
-}
 
 static int bcm4360_op_start(struct ieee80211_hw *hw)
 {
@@ -160,12 +252,25 @@ static int bcm4360_op_start(struct ieee80211_hw *hw)
 	int err;
 
 	err = bcm4360_rx_ring_start(dev);
+	if (!err)
+		err = bcm4360_tx_ring_start(dev, BCM4360_TX_FIFO_DATA);
+	if (!err)
+		err = bcm4360_tx_ring_start(dev, BCM4360_TX_FIFO_MGMT);
 	if (err)
 		return err;
+	if (tx) {
+		u8 idx = clamp(txidx, 64, 127);
+
+		bcm4360_tx_power_fixed(dev, idx);
+		dev_info(&dev->pdev->dev, "transmit enabled, fixed TX gain index %u\n", idx);
+	}
+	spin_lock_bh(&dev->tx_lock);
+	bcm4360_tx_status(dev, tx_done);	/* drop stale entries */
+	spin_unlock_bh(&dev->tx_lock);
 	d11_write32(dev, D11_FIFO0_INTMASK, FIFO_INT_RX);
-	d11_write32(dev, D11_IRQ_REASON, IRQ_DMA);
+	d11_write32(dev, D11_IRQ_REASON, BCM4360_IRQS);
 	WRITE_ONCE(dev->irq_on, true);
-	d11_write32(dev, D11_IRQ_MASK, IRQ_DMA);
+	d11_write32(dev, D11_IRQ_MASK, BCM4360_IRQS);
 	bcm4360_mac_enable(dev);
 	dev->started = true;
 	return 0;
@@ -180,6 +285,10 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 	d11_write32(dev, D11_IRQ_MASK, 0);
 	synchronize_irq(dev->pdev->irq);
 	bcm4360_mac_suspend(dev);
+	spin_lock_bh(&dev->tx_lock);
+	bcm4360_tx_flush(dev, tx_done);
+	spin_unlock_bh(&dev->tx_lock);
+	ieee80211_wake_queues(hw);
 }
 
 static int bcm4360_op_add_interface(struct ieee80211_hw *hw,

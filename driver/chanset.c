@@ -1335,11 +1335,22 @@ static void tx_power_ctrl(struct bcm4360_dev *dev)
 			saved[c] = (bcm4360_phy_read(dev, phy_core(0x640, c)) >> 8) & 0x7f;
 	bcm4360_phy_mod(dev, 0x070, 0xe000, 0);
 	bcm4360_phy_write(dev, PHY_BCAST | 0x641, 0x7f00 + tssi_visible(dev));
+	if (dev->tx_fixed)
+		return;		/* tx.md "Transmit power": control stays off */
 	/* wl runs with hardware TX power control on */
 	bcm4360_phy_mod(dev, 0x070, 0xe000, 0xe000);
 	for (c = 0; c < BCM4360_RF_CORES; c++)
 		if (saved[c] != -128)
 			bcm4360_phy_mod(dev, phy_core(0x644, c), 0x007f, saved[c]);
+}
+
+/* tx.md "Transmit power": fixed gain index, hardware power control off */
+void bcm4360_tx_power_fixed(struct bcm4360_dev *dev, u8 idx)
+{
+	dev->tx_fixed = true;
+	memset(dev->tx_idx, idx, sizeof(dev->tx_idx));
+	bcm4360_phy_mod(dev, 0x070, 0xe000, 0);
+	tx_gain_by_index(dev);
 }
 
 static int chan_fw_get(struct bcm4360_dev *dev, struct chan_fw *f)

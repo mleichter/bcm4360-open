@@ -19,9 +19,9 @@
  *  15  then channel rxch (20 MHz): post receive buffers, enable the MAC in
  *      promiscuous mode for rxms milliseconds and log statistics (rx.md)
  *  16  operational: stages 1-11 plus the settings after the first channel,
- *      then register with mac80211 (monitor mode only, receive only)
+ *      then register with mac80211 (monitor mode; transmits injected frames only with tx=1)
  *
- * Nothing is transmitted at any stage.
+ * Nothing is transmitted unless stage 16 is loaded with tx=1.
  */
 #include <linux/module.h>
 
@@ -196,6 +196,7 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		return -ENOMEM;
 	dev->pdev = pdev;
 	spin_lock_init(&dev->io_lock);
+	spin_lock_init(&dev->tx_lock);
 	pci_set_drvdata(pdev, dev);
 
 	err = pcim_enable_device(pdev);

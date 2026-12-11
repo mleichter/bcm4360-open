@@ -89,7 +89,9 @@
 #define D11_IRQ_REASON		0x0128
 #define  IRQ_MAC_SUSPENDED	0x00000001
 #define  IRQ_DMA		0x00008000
+#define  IRQ_TXSTATUS		0x20000000	/* tx.md */
 #define D11_IRQ_MASK		0x012c
+#define D11_TXSTATUS		0x0170		/* tx.md, 0x170-0x17c */
 #define D11_TMPL_ADDR		0x0130
 #define D11_TMPL_DATA		0x0134
 #define D11_HWCAP		0x015c		/* phase 8a */
@@ -215,6 +217,27 @@ struct ieee80211_hw;
 #define BCM4360_RX_OFFSET	40	/* bits 1-7 of DMA_RX_CTL_ON */
 #define BCM4360_RX_PLCP_LEN	6
 
+/* tx.md */
+#define BCM4360_TXH_LEN		124
+#define BCM4360_TX_SLOTS	64	/* frame ID holds 6 bits of slot */
+#define BCM4360_TX_BUF_SIZE	4096
+#define BCM4360_TX_FIFO_DATA	1
+#define BCM4360_TX_FIFO_MGMT	3
+
+struct bcm4360_txq {
+	void *buf[BCM4360_TX_SLOTS];
+	dma_addr_t buf_dma[BCM4360_TX_SLOTS];
+	void *skb[BCM4360_TX_SLOTS];
+	unsigned int wr, rd;	/* next slot to fill / oldest pending */
+};
+
+struct bcm4360_txs {		/* decoded TX status (tx.md) */
+	u16 frameid;
+	u8 supr;
+	bool acked;
+	unsigned int attempts;
+};
+
 struct bcm4360_dev {
 	struct pci_dev *pdev;
 	void __iomem *regs;
@@ -236,6 +259,10 @@ struct bcm4360_dev {
 	struct ieee80211_hw *hw;	/* NULL unless registered (stage 16) */
 	bool started;			/* mac80211 start() .. stop() */
 	bool irq_on;
+	struct bcm4360_txq txq[BCM4360_TX_RINGS];
+	spinlock_t tx_lock;		/* txq */
+	unsigned int txs_logged;
+	bool tx_fixed;			/* fixed TX gain, power control off (tx.md) */
 
 	u8 rc_bw;		/* RC calibration pass 0 (bring-up.md 9d) */
 	u8 rc_cap;		/* RC calibration pass 2 */
@@ -304,6 +331,17 @@ bool bcm4360_rx_frame(const u8 *buf, const u8 **frame, unsigned int *len);
 void bcm4360_mac_enable(struct bcm4360_dev *dev);
 int bcm4360_mac_suspend(struct bcm4360_dev *dev);
 int bcm4360_mac80211_register(struct bcm4360_dev *dev);
+int bcm4360_tx_ring_start(struct bcm4360_dev *dev, unsigned int fifo);
+bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo);
+int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
+		     const u8 *frame, unsigned int len, u8 rate, bool ack);
+int bcm4360_tx_status(struct bcm4360_dev *dev,
+		      void (*done)(struct bcm4360_dev *dev, void *cookie,
+				   const struct bcm4360_txs *s));
+void bcm4360_tx_flush(struct bcm4360_dev *dev,
+		      void (*done)(struct bcm4360_dev *dev, void *cookie,
+				   const struct bcm4360_txs *s));
+void bcm4360_tx_power_fixed(struct bcm4360_dev *dev, u8 idx);
 void bcm4360_mac80211_unregister(struct bcm4360_dev *dev);
 u16 bcm4360_shm_read16(struct bcm4360_dev *dev, u16 routing, u16 off);
 void bcm4360_shm_write16(struct bcm4360_dev *dev, u16 routing, u16 off, u16 val);
