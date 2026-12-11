@@ -204,5 +204,10 @@ per step, one core, 6 Mbit/s OFDM on 5 GHz and 1 Mbit/s CCK on 2.4 GHz:
   −48 dBm. TX status is the same as on 5 GHz (one transmission per frame),
   so the frames leave the MAC. Not the cause: transmit core (masks 1, 2,
   4, 7 at index 64), ChipCommon GPIO 0–2 in wl's state (outputs `0xa7`,
-  pins 1 and 2 high). Remaining candidate: output power (wl transmits
-  with power control from base index 20).
+  pins 1 and 2 high).
+- Channel 1, 1 Mbit/s CCK, stepping the gain index 56, 48, 40, 32, 24:
+  first answer at index 24, from one access point received at −87 to
+  −85 dBm (9 responses to 20 requests); the stronger access points on the
+  channel did not answer. Transmission on 2.4 GHz therefore works; open
+  whether those access points ignore CCK probe requests or whether the
+  2.4 GHz gain at a given index is much lower than on 5 GHz.
