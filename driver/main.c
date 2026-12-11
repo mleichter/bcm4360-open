@@ -15,8 +15,11 @@
  *  11  first channel set to channel 1, as far as chanset.md specifies it
  *  12  then change to channel 2 at runtime (no init flag)
  *  13  then change band: 5 GHz channel 36
+ *  14  then back to channel 1, then 5 GHz channel 38 at 40 MHz
+ *  15  then channel rxch (20 MHz): post receive buffers, enable the MAC in
+ *      promiscuous mode for rxms milliseconds and log statistics (rx.md)
  *
- * Nothing is transmitted and no receive buffer is posted at any stage.
+ * Nothing is transmitted at any stage.
  */
 #include <linux/module.h>
 
@@ -27,7 +30,13 @@ static int wtrace;
 module_param(wtrace, int, 0444);
 MODULE_PARM_DESC(wtrace, "Debug: log all register writes of the last channel set (1)");
 module_param(stage, int, 0444);
-MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10, 11, 12, 13 or 14");
+MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10, 11, 12, 13, 14 or 15");
+static unsigned int rxch = 1;
+module_param(rxch, uint, 0444);
+MODULE_PARM_DESC(rxch, "Stage 15: channel to receive on (20 MHz), default 1");
+static unsigned int rxms = 2000;
+module_param(rxms, uint, 0444);
+MODULE_PARM_DESC(rxms, "Stage 15: receive time in ms, default 2000");
 
 static void bcm4360_teardown(struct bcm4360_dev *dev)
 {
@@ -160,7 +169,14 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 		bcm4360_wt_start(dev);
 	err = bcm4360_set_channel(dev, BCM4360_CS_5G_40(38, 1));
 	bcm4360_wt_dump(dev, "set_channel 38/40");
-	return err;
+	if (err || stage < 15)
+		return err;
+	/* stage 15: receive on channel rxch, 20 MHz (rx.md) */
+	err = bcm4360_set_channel(dev, rxch > 14 ? BCM4360_CS_5G_20(rxch) :
+					     BCM4360_CS_2G_20(rxch));
+	if (err)
+		return err;
+	return bcm4360_rx_test(dev, rxms);
 }
 
 static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
@@ -168,8 +184,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	struct bcm4360_dev *dev;
 	int err;
 
-	if (stage < 0 || stage > 14) {
-		dev_err(&pdev->dev, "stage must be 0-14\n");
+	if (stage < 0 || stage > 15) {
+		dev_err(&pdev->dev, "stage must be 0-15\n");
 		return -EINVAL;
 	}
 

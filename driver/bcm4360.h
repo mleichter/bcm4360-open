@@ -215,6 +215,8 @@ struct bcm4360_dev {
 	u32 macctl;		/* last value written to MAC control */
 	struct bcm4360_ring tx[BCM4360_TX_RINGS];
 	struct bcm4360_ring rx;
+	void *rxbuf[64];		/* rx.md test buffers */
+	dma_addr_t rxbuf_dma[64];
 
 	u8 rc_bw;		/* RC calibration pass 0 (bring-up.md 9d) */
 	u8 rc_cap;		/* RC calibration pass 2 */
@@ -273,6 +275,8 @@ int bcm4360_d11_enable(struct bcm4360_dev *dev);
 void bcm4360_d11_disable(struct bcm4360_dev *dev);
 void bcm4360_report_d11(struct bcm4360_dev *dev, bool radio_id);
 void bcm4360_macctl_write(struct bcm4360_dev *dev, u32 val);
+void bcm4360_macctl_mod(struct bcm4360_dev *dev, u32 mask, u32 val);
+int bcm4360_rx_test(struct bcm4360_dev *dev, unsigned int ms);
 u16 bcm4360_shm_read16(struct bcm4360_dev *dev, u16 routing, u16 off);
 void bcm4360_shm_write16(struct bcm4360_dev *dev, u16 routing, u16 off, u16 val);
 int bcm4360_ucode_start(struct bcm4360_dev *dev);

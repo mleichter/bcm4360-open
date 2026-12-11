@@ -108,7 +108,7 @@ void bcm4360_macctl_write(struct bcm4360_dev *dev, u32 val)
 	d11_write32(dev, D11_MACCTL, val);
 }
 
-static void bcm4360_macctl_mod(struct bcm4360_dev *dev, u32 mask, u32 val)
+void bcm4360_macctl_mod(struct bcm4360_dev *dev, u32 mask, u32 val)
 {
 	bcm4360_macctl_write(dev, (dev->macctl & ~mask) | (val & mask));
 }

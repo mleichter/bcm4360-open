@@ -10,10 +10,11 @@ Work in progress. Each file documents one hardware area.
 | [srom.md](srom.md) | SPROM revision 11: access, CRC, field layout | draft |
 | [chanspec.md](chanspec.md) | Channel specification word | draft |
 | [radio-2069-tuning.md](radio-2069-tuning.md) | Tuning the 2069 radio to a channel | draft, partial |
-| [chanset.md](chanset.md) | Channel-set sequence (AC-PHY) | draft, partial, checked against trace |
+| [chanset.md](chanset.md) | Channel-set sequence (AC-PHY) | draft, 20/40 MHz verified on hardware |
 | [register-access.md](register-access.md) | PHY, radio and PHY-table access over MMIO | draft |
 | [phy-init.md](phy-init.md) | AC-PHY initialisation sequence | draft |
 | [phy-tables.md](phy-tables.md) | PHY table sets and their file format | draft, verified against trace |
+| [rx.md](rx.md) | Receive path: RX DMA, descriptors, RX header, MAC control bits | draft, untested |
 
 Conventions: register numbers in hex. "PHY reg" means the AC-PHY register space,
 "radio reg" the 2069 radio register space; both are reached indirectly (see
