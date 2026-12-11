@@ -273,6 +273,8 @@ struct bcm4360_dev {
 	int tpc_cap;			/* target limit, qdBm per core */
 	u8 tpc_target[BCM4360_RF_CORES];
 	s8 tpc_saved[BCM4360_RF_CORES];	/* index saved at chanset 5.13, -1 none */
+	s8 tpc_band_idx[2][BCM4360_RF_CORES];	/* last index per band, -1 none */
+	bool tpc_g5;			/* band of tpc_saved */
 
 	u8 rc_bw;		/* RC calibration pass 0 (bring-up.md 9d) */
 	u8 rc_cap;		/* RC calibration pass 2 */

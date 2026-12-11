@@ -198,6 +198,7 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	spin_lock_init(&dev->io_lock);
 	spin_lock_init(&dev->tx_lock);
 	memset(dev->tpc_saved, -1, sizeof(dev->tpc_saved));
+	memset(dev->tpc_band_idx, -1, sizeof(dev->tpc_band_idx));
 	pci_set_drvdata(pdev, dev);
 
 	err = pcim_enable_device(pdev);

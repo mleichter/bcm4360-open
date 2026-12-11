@@ -1,8 +1,8 @@
 # TX power control (AC-PHY)
 
 Status: draft, from the proprietary driver's PHY code and the mmiotrace;
-the estimated-power tables reproduce the trace exactly (see
-"Verification"). Hardware test pending.
+the estimated-power tables reproduce the trace exactly and the loop holds
+its target on hardware (see "Verification").
 
 The PHY regulates the output power per core in a closed loop: after each
 transmission it reads the TSSI power detector, converts the reading into
@@ -73,6 +73,15 @@ Then enable hardware control: `PHY[0x070]` bits 13–15 = 7; for each core
 whose index was saved when control was last switched off (chanset step
 5.13), `PHY[0x644]`+ bits 0–6 = that index.
 
+## Start index (open driver)
+
+wl restores the indices saved at chanset step 5.13 also after a band
+change, so the loop starts on the new band from the old band's index
+(observed on hardware: from index 21 on channel 1 to 34 after 20 frames
+on channel 44, still about 4 dB above target). The open driver keeps the
+last index per band and core: after a band change it starts from the new
+band's last index, or from 64 if the band was not used yet.
+
 ## Target
 
 wl computes per core the highest power any rate may use on the channel:
@@ -103,6 +112,13 @@ Estimated-power tables of wl's first channel set (channel 1): the formula reprod
 exactly one parameter set per core: (−202, 6001, −748), (−211, 5587,
 −704), (−200, 5940, −741). Table `0x21` is 0 on 2.4 GHz; on 5 GHz
 entries 1, 5, 6 and 10 hold per-core values such as `0x00030203`.
+
+The MacBookPro11,1 SPROM holds exactly these pa2ga values. On hardware
+(2026-12-11, `tx=1 txpc=1`, core 0, target 48 qdBm, 20 probe requests):
+channel 1: index 21, estimated power 48 qdBm (= target), two access
+points answered (best with a fixed index: one, at index 24); channel 44
+right after channel 1: index 34, estimated 65 qdBm, still converging from
+channel 1's index (see "Start index").
 
 ## Open points
 

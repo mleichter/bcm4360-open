@@ -118,10 +118,25 @@ void bcm4360_txpwr_setup(struct bcm4360_dev *dev)
 	bcm4360_phy_mod(dev, 0x19e, 0x0002, g8);
 }
 
-/* hardware control on, restore the indices saved at chanset step 5.13 */
+/*
+ * Hardware control on, restore the indices saved at chanset step 5.13.
+ * Open driver (txpower.md "Start index"): the saved indices belong to the
+ * band they were saved on; after a band change start from the index last
+ * used on the new band, or from 64 if there is none.
+ */
 void bcm4360_txpwr_enable(struct bcm4360_dev *dev)
 {
+	bool g5 = (dev->chanspec & 0xc000) == 0xc000;
 	int c;
+
+	for (c = 0; c < BCM4360_RF_CORES; c++)
+		if (dev->tpc_saved[c] >= 0)
+			dev->tpc_band_idx[dev->tpc_g5][c] = dev->tpc_saved[c];
+	if (g5 != dev->tpc_g5)
+		for (c = 0; c < BCM4360_RF_CORES; c++)
+			dev->tpc_saved[c] = dev->tpc_band_idx[g5][c] >= 0 ?
+					    dev->tpc_band_idx[g5][c] : 64;
+	dev->tpc_g5 = g5;
 
 	bcm4360_phy_mod(dev, 0x070, 0xe000, 0xe000);
 	for (c = 0; c < BCM4360_RF_CORES; c++)
