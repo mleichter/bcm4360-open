@@ -984,6 +984,7 @@ radio `0x122` differences.
 - Board values come from the SPROM ([srom.md](srom.md)); only the
   MacBookPro11,1 variant (femctrl 2, sub 1, external PAs and LNAs) is
   specified.
-- 5 GHz: only channel 36 (range 1, 20 MHz) compared with the trace.
+- 5 GHz: only channel 36 (range 1, 20 MHz) compared with the trace;
+  reception works on channels 44 and 104 ([rx.md](rx.md)).
 - MAC bandwidth programming on a bandwidth change.
 - Reset CCA variant for phyrev 2, 5, 6.

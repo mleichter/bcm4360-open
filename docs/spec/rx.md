@@ -1,8 +1,10 @@
 # Receive path
 
 Status: derived from the reference driver's behaviour and its register
-accesses during reception; receiving verified on hardware (beacons on
-channel 1, valid FCS). Register offsets are
+accesses during reception. Verified on hardware (2026-12-11, polling, 2 s
+per channel, promiscuous): channel 1 22 frames, channel 44 115 frames,
+channel 104 210 frames, every FCS valid, the RX header's chanspec equal to
+the tuned channel. Register offsets are
 D11 core registers unless noted. The RX DMA engine and its ring are set up
 in bring-up phase 8c ([bring-up.md](bring-up.md)).
 

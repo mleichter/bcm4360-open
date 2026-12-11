@@ -14,7 +14,7 @@ Work in progress. Each file documents one hardware area.
 | [register-access.md](register-access.md) | PHY, radio and PHY-table access over MMIO | draft |
 | [phy-init.md](phy-init.md) | AC-PHY initialisation sequence | draft |
 | [phy-tables.md](phy-tables.md) | PHY table sets and their file format | draft, verified against trace |
-| [rx.md](rx.md) | Receive path: RX DMA, descriptors, RX header, MAC control bits | draft, untested |
+| [rx.md](rx.md) | Receive path: RX DMA, descriptors, RX header, MAC control bits | draft, receiving verified on hardware |
 
 Conventions: register numbers in hex. "PHY reg" means the AC-PHY register space,
 "radio reg" the 2069 radio register space; both are reached indirectly (see
