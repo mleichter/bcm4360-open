@@ -276,6 +276,7 @@ struct bcm4360_dev {
 	struct ieee80211_hw *hw;	/* NULL unless registered (stage 16) */
 	struct ieee80211_vif *sta_vif;	/* station interface, if any */
 	u32 rx_filter;			/* MAC control filter bits (station.md) */
+	unsigned int rx_ft[4];		/* debug: received frames per format (rx.md) */
 	unsigned int bcn_seen;		/* debug: own network's beacons since association */
 	s64 bcn_dmin, bcn_dmax;		/* debug: beacon timestamp - TSF register, µs */
 	bool started;			/* mac80211 start() .. stop() */
@@ -372,7 +373,9 @@ int bcm4360_tx_ring_start(struct bcm4360_dev *dev, unsigned int fifo);
 bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo);
 int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 		     const u8 *frame, unsigned int len, const u8 *rates,
-		     unsigned int nent, bool ack, unsigned int prot);
+		     unsigned int nent, bool ack, unsigned int prot, u16 dur);
+/* rate codes of bcm4360_tx_queue() @rates: legacy rate in 500 kbit/s, or */
+#define BCM4360_RATE_HT		0x80	/* | MCS 0-7: HT, 20 MHz, long GI (tx.md "HT rates") */
 /* bcm4360_tx_queue() @prot: protection rate in 500 kbit/s, 0 for none */
 #define BCM4360_PROT_RATE	0xff
 #define BCM4360_PROT_CTS_SELF	BIT(8)	/* CTS-to-self instead of RTS/CTS */

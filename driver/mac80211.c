@@ -40,6 +40,10 @@ static int txpwr = 48;
 module_param(txpwr, int, 0644);
 MODULE_PARM_DESC(txpwr, "TX power control: cap of the per-core target in 0.25 dBm (default 48 = 12 dBm, wl's 2.4 GHz value)");
 
+static bool ht;
+module_param(ht, bool, 0444);
+MODULE_PARM_DESC(ht, "Advertise and use HT (MCS 0-7, 20 MHz, one stream); default off until verified");
+
 static bool itssi = true;
 module_param(itssi, bool, 0644);
 MODULE_PARM_DESC(itssi, "TX power control: measure the idle TSSI per channel set (default on; off = reset value 0x25c)");
@@ -85,8 +89,8 @@ static const struct ieee80211_rate rates[] = {
 
 /*
  * Rate from the PLCP header in front of the frame (IEEE 802.11): CCK
- * SIGNAL byte in units of 100 kbit/s, or the OFDM SIGNAL rate code. HT and
- * VHT frames start with a legacy 6 Mbit/s SIGNAL and are reported as such.
+ * SIGNAL byte in units of 100 kbit/s, or the OFDM SIGNAL rate code (HT
+ * frames: see rx_deliver(); VHT frames are not decoded yet).
  */
 static int plcp_rate_idx(const u8 *plcp, bool g5)
 {
@@ -154,7 +158,7 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	u16 cs = get_unaligned_le16(buf + 0x16);
 	u16 st1 = get_unaligned_le16(buf + 0x10);
 	bool g5 = (cs & 0xc000) == 0xc000;
-	int ch = chanspec_ctl(cs), sig = S8_MIN, i;
+	int ch = chanspec_ctl(cs), sig = S8_MIN, i, ft;
 	const u8 *f, *plcp;
 	struct sk_buff *skb;
 	unsigned int len;
@@ -172,7 +176,21 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	memset(st, 0, sizeof(*st));
 	st->band = g5 ? NL80211_BAND_5GHZ : NL80211_BAND_2GHZ;
 	st->freq = ieee80211_channel_to_frequency(ch, st->band);
-	st->rate_idx = plcp_rate_idx(plcp, g5);
+	ft = get_unaligned_le16(buf + 0x04) & 3;	/* rx.md "Rate and signal" */
+	dev->rx_ft[ft]++;
+	if (ft == 2) {		/* HT-SIG */
+		st->encoding = RX_ENC_HT;
+		st->rate_idx = plcp[0] & 0x7f;
+		if (plcp[0] & 0x80)
+			st->bw = RATE_INFO_BW_40;
+		if (plcp[3] & 0x80)
+			st->enc_flags |= RX_ENC_FLAG_SHORT_GI;
+		if (plcp[3] & 0x40)
+			st->enc_flags |= RX_ENC_FLAG_LDPC;
+		st->enc_flags |= ((plcp[3] >> 4) & 3) << RX_ENC_FLAG_STBC_SHIFT;
+	} else {
+		st->rate_idx = plcp_rate_idx(plcp, g5);
+	}
 	/* rx.md: bytes 0x09-0x0b, signal per receive core in dBm */
 	for (i = 0x09; i <= 0x0b; i++)
 		if (buf[i] && (s8)buf[i] > sig)
@@ -271,11 +289,12 @@ static bool tx_channel_ok(struct bcm4360_dev *dev)
 }
 
 /*
- * Legacy rate of retry-chain entry @i in 500 kbit/s: -1 at the end of the
- * chain, 0 for an entry that cannot be sent (HT/VHT, CCK on 5 GHz).
+ * Rate code (bcm4360_tx_queue()) of retry-chain entry @i: legacy rate in
+ * 500 kbit/s or BCM4360_RATE_HT | MCS; -1 at the end of the chain, 0 for
+ * an entry that cannot be sent (other HT rates, VHT, CCK on 5 GHz).
  */
-static int legacy_rate(struct ieee80211_hw *hw, struct ieee80211_tx_info *info,
-		       int i, bool g5)
+static int chain_rate(struct ieee80211_hw *hw, struct ieee80211_tx_info *info,
+		      int i, bool g5)
 {
 	struct ieee80211_tx_rate *tr = &info->control.rates[i];
 	struct ieee80211_supported_band *sb;
@@ -283,13 +302,48 @@ static int legacy_rate(struct ieee80211_hw *hw, struct ieee80211_tx_info *info,
 
 	if (tr->idx < 0 || !tr->count)
 		return -1;
-	if (tr->flags & (IEEE80211_TX_RC_MCS | IEEE80211_TX_RC_VHT_MCS))
+	if (tr->flags & IEEE80211_TX_RC_MCS)
+		return tr->idx < 8 && !(tr->flags & (IEEE80211_TX_RC_40_MHZ_WIDTH |
+						      IEEE80211_TX_RC_SHORT_GI)) ?
+		       BCM4360_RATE_HT | tr->idx : 0;
+	if (tr->flags & IEEE80211_TX_RC_VHT_MCS)
 		return 0;
 	sb = hw->wiphy->bands[info->band];
 	if (!sb || tr->idx >= sb->n_bitrates)
 		return 0;
 	r = sb->bitrates[tr->idx].bitrate / 5;
 	return g5 && r < 12 ? 0 : r;
+}
+
+/*
+ * tx.md "HT rates", duration field: SIFS + a 14-byte ACK at the highest
+ * basic rate not above the MCS's reference rate (6 Mbit/s if none).
+ * mac80211 leaves the field 0 for HT rates.
+ */
+static u16 ht_duration(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+		       enum nl80211_band band, u8 mcs)
+{
+	static const u8 ref[8] = { 12, 24, 36, 48, 72, 96, 108, 108 };
+	struct ieee80211_supported_band *sb = hw->wiphy->bands[band];
+	struct ieee80211_rate *best = NULL;
+	u32 basic = vif ? vif->bss_conf.basic_rates : 0;
+	int i;
+
+	for (i = 0; i < sb->n_bitrates; i++) {
+		struct ieee80211_rate *r = &sb->bitrates[i];
+
+		if (!(basic & BIT(i)) || r->bitrate / 5 > ref[mcs & 7])
+			continue;
+		if (!best || r->bitrate > best->bitrate)
+			best = r;
+	}
+	if (!best)	/* 6 Mbit/s */
+		for (i = 0; i < sb->n_bitrates; i++)
+			if (sb->bitrates[i].bitrate == 60)
+				best = &sb->bitrates[i];
+	/* includes SIFS; 10 bytes + FCS = the 14-byte ACK */
+	return le16_to_cpu(ieee80211_generic_frame_duration(hw, vif, band, 10,
+							    best));
 }
 
 static void bcm4360_op_tx(struct ieee80211_hw *hw,
@@ -304,6 +358,7 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	bool ack;
 	u8 rates[2];
 	unsigned int nent, prot = 0;
+	u16 dur = 0;
 	int err, i;
 
 	if (!tx || !dev->started || !tx_channel_ok(dev) ||
@@ -334,7 +389,7 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 
 		/* entry e = chain entry e, so that tx_done() can report */
 		while (nent < want &&
-		       (r = legacy_rate(hw, info, nent, g5)) > 0)
+		       (r = chain_rate(hw, info, nent, g5)) > 0)
 			rates[nent++] = r;
 	}
 	/* the status reports the chain entries the header follows */
@@ -368,10 +423,12 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 					BCM4360_PROT_CTS_SELF);
 		}
 	}
+	if (ack && (rates[0] & BCM4360_RATE_HT))
+		dur = ht_duration(hw, info->control.vif, info->band, rates[0]);
 	spin_lock_bh(&dev->tx_lock);
 	dev->tx_cores = clamp(READ_ONCE(txcore), 1, 7);
 	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len, rates,
-			       nent, ack, prot);
+			       nent, ack, prot, dur);
 	if (!err && bcm4360_tx_full(dev, fifo))
 		ieee80211_stop_queues(hw);
 	spin_unlock_bh(&dev->tx_lock);
@@ -460,6 +517,9 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 		dev->txs_since_cs = 0;
 		bcm4360_txpwr_log(dev, "at stop");
 		bcm4360_txs_hist_log(dev);
+		dev_info(&dev->pdev->dev, "rx frames CCK/OFDM/HT/VHT: %u/%u/%u/%u\n",
+			 dev->rx_ft[0], dev->rx_ft[1], dev->rx_ft[2], dev->rx_ft[3]);
+		memset(dev->rx_ft, 0, sizeof(dev->rx_ft));
 	}
 	dev->started = false;
 	WRITE_ONCE(dev->irq_on, false);
@@ -672,6 +732,18 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev)
 	if (!b2->channels || !b2->bitrates || !b5->channels) {
 		err = -ENOMEM;
 		goto free;
+	}
+	if (ht) {	/* tx.md "HT rates": MCS 0-7, 20 MHz, no short GI */
+		struct ieee80211_sta_ht_cap hc = {
+			.ht_supported = true,
+			.ampdu_factor = IEEE80211_HT_MAX_AMPDU_8K,
+			.ampdu_density = IEEE80211_HT_MPDU_DENSITY_NONE,
+			.mcs.rx_mask = { 0xff },
+			.mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED,
+		};
+
+		b2->ht_cap = hc;
+		b5->ht_cap = hc;
 	}
 	hw->wiphy->bands[NL80211_BAND_2GHZ] = b2;
 	hw->wiphy->bands[NL80211_BAND_5GHZ] = b5;

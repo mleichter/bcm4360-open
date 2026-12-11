@@ -128,10 +128,15 @@ causes, and writes the mask back.
 
 ## Rate and signal
 
-The 6-byte PLCP header in front of the frame is the received one
-(IEEE 802.11): for CCK its first byte is the rate in units of 100 kbit/s,
-for OFDM bits 0–3 of the first byte are the rate code of the SIGNAL field.
-HT and VHT frames begin with a legacy SIGNAL field of 6 Mbit/s.
+PHY RX status 0 (RX header `0x04`) bits 0–1 give the frame format: 0 CCK,
+1 OFDM, 2 HT, 3 VHT (wl's receive rate computation). The 6-byte PLCP
+header in front of the frame is then (IEEE 802.11):
+
+- CCK: first byte = rate in units of 100 kbit/s.
+- OFDM: bits 0–3 of the first byte = rate code of the SIGNAL field.
+- HT: the HT-SIG fields: byte 0 bits 0–6 = MCS, bit 7 = 40 MHz; byte 3
+  bit 7 = short guard interval, bit 6 = LDPC, bits 4–5 = STBC.
+- VHT: the VHT-SIG-A fields (todo).
 
 RX header bytes `0x09`–`0x0b`: one signed value per receive core in dBm;
 the strongest is used as the frame's signal level. Checked against wl: for

@@ -143,8 +143,8 @@ has one usable rate).
 |---|---|
 | 0–1 | frame format: 0 CCK, 1 OFDM, 2 HT, 3 VHT |
 | 2 | always 1 |
-| 3 | set for STBC frames |
-| 4 | LDPC coding |
+| 3 | transmit beamforming (wl then takes the core mask from its beamforming setting) |
+| 4 | short preamble (wl sets it for CCK rates other than 1 Mbit/s when the peer uses short preambles) |
 | 6–9 | mask of the transmit cores |
 | 14–15 | frame bandwidth: 0 = 20, 1 = 40, 2 = 80, 3 = 160 MHz |
 
@@ -155,7 +155,8 @@ frame in a 20 MHz channel gets 0.
 
 **Control 2:** for CCK the rate's index in (1, 2, 5.5, 11 Mbit/s); for
 OFDM in (6, 9, 12, 18, 24, 36, 48, 54 Mbit/s); for HT the MCS; for VHT
-(number of streams − 1) << 4 | MCS. Bit 6 = short guard interval.
+(number of streams − 1) << 4 | MCS. Bit 6 = STBC. The guard interval is
+not part of the control words; it is signalled in the PLCP header only.
 
 ## PLCP header
 
@@ -171,6 +172,33 @@ frame length including FCS.
   rounding added 8 or more bit-times; bytes 2–3 LENGTH = transmit time in
   µs (1 Mbit/s: 8·*L*; 2: 4·*L*; 5.5: ⌈16·*L*/11⌉; 11: ⌈8·*L*/11⌉);
   bytes 4–5 (CRC) = 0.
+- **HT** (mixed format; the six bytes are the HT-SIG fields): byte 0 = MCS
+  (bits 0–6), bit 7 = 40 MHz frame; bytes 1–2 = *L* (little-endian);
+  byte 3 = `0x07` (smoothing, not sounding, reserved bit) plus `0x10` for
+  STBC, `0x40` for LDPC coding, `0x80` for short guard interval (and bit 3
+  in an A-MPDU); bytes 4–5 = 0 (CRC and tail are added by the PHY).
+
+## HT rates
+
+For an HT rate entry (wl's rate code with encoding 1, MCS 0–31):
+
+- Control 0: frame format 2, bandwidth bits as for the frame's width.
+- Control 2: the MCS (bit 6 for STBC).
+- PLCP: the HT form above, with *L* = frame length including FCS.
+- Rate `+0x0e`: the PHY rate in units of 500 kbit/s, rounded down (MCS 0–7
+  at 20 MHz, long guard interval: 13, 26, 39, 52, 78, 104, 117, 130).
+- The TX header has no further HT-specific field for a frame that is not
+  part of an A-MPDU.
+
+**Duration field.** wl writes the 802.11 duration of a unicast frame
+itself: SIFS (16 µs on 5 GHz, 10 µs on 2.4 GHz) plus the transmit time of
+a 14-byte acknowledgement at the response rate. The response rate is the
+band's basic rate chosen for the data rate's *reference rate*: the rate
+itself for CCK and OFDM; for HT the OFDM rate given by MCS mod 8 (and for
+VHT by the MCS): 6, 12, 18, 24, 36, 48, 54, 54 Mbit/s (VHT MCS 8 and 9:
+54). The open driver picks the highest basic rate of the network not above
+the reference rate (the IEEE 802.11 control response rule; wl keeps a
+table per band for this), or 6 Mbit/s if there is none.
 
 ## TX status
 

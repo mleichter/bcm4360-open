@@ -51,12 +51,15 @@
 
 #define TXC0_CCK	0
 #define TXC0_OFDM	1
+#define TXC0_HT		2
 #define TXC0_ONE	BIT(2)
 #define TXC0_CORES(m)	((m) << 6)
 
 static const u8 cck_rates[] = { 2, 4, 11, 22 };
 static const u8 ofdm_rates[] = { 12, 18, 24, 36, 48, 72, 96, 108 };
 static const u8 ofdm_code[] = { 0xb, 0xf, 0xa, 0xe, 0x9, 0xd, 0x8, 0xc };
+/* tx.md "HT rates": MCS 0-7, 20 MHz, long GI, in 500 kbit/s */
+static const u8 ht20_rate[] = { 13, 26, 39, 52, 78, 104, 117, 130 };
 
 static int rate_index(const u8 *t, int n, u8 rate)
 {
@@ -74,6 +77,13 @@ static int build_plcp(u8 *p, u8 rate, unsigned int len)
 	int i;
 
 	memset(p, 0, 6);
+	if (rate & BCM4360_RATE_HT) {	/* HT-SIG */
+		p[0] = rate & 7;
+		p[1] = len;
+		p[2] = len >> 8;
+		p[3] = 0x07;
+		return 0;
+	}
 	i = rate_index(ofdm_rates, ARRAY_SIZE(ofdm_rates), rate);
 	if (i >= 0) {
 		u32 v = ofdm_code[i] | (len & 0xfff) << 5;
@@ -155,6 +165,15 @@ static int build_rate_entry(struct bcm4360_dev *dev, u8 *r, u8 rate,
 
 	if (build_plcp(r + TXR_PLCP, rate, len))
 		return -EINVAL;
+	if (rate & BCM4360_RATE_HT) {
+		put_unaligned_le16(TXC0_HT | TXC0_ONE |
+				   TXC0_CORES(dev->tx_cores ?: 1), r + TXR_CTL0);
+		put_unaligned_le16((dev->chanspec >> 8) & 7, r + TXR_CTL1);
+		put_unaligned_le16(rate & 7, r + TXR_CTL2);
+		put_unaligned_le16(ht20_rate[rate & 7], r + TXR_RATE);
+		put_unaligned_le16(prot_flags(prot), r + TXR_FLAGS);
+		return 0;
+	}
 	put_unaligned_le16((cck ? TXC0_CCK : TXC0_OFDM) | TXC0_ONE |
 			   TXC0_CORES(dev->tx_cores ?: 1), r + TXR_CTL0);
 	put_unaligned_le16((dev->chanspec >> 8) & 7, r + TXR_CTL1);
@@ -246,12 +265,13 @@ bool bcm4360_tx_full(struct bcm4360_dev *dev, unsigned int fifo)
 
 /*
  * Queue one frame (802.11 header and body, no FCS) with @nent (1 or 2)
- * rates from @rates and protection @prot. @cookie is handed back
+ * rates from @rates and protection @prot; @dur, if not 0, replaces the
+ * frame's duration field. @cookie is handed back
  * by bcm4360_tx_status(). Caller holds tx_lock.
  */
 int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 		     const u8 *frame, unsigned int len, const u8 *rates,
-		     unsigned int nent, bool ack, unsigned int prot)
+		     unsigned int nent, bool ack, unsigned int prot, u16 dur)
 {
 	struct bcm4360_txq *q = &dev->txq[fifo];
 	unsigned int slot = q->wr;
@@ -273,6 +293,8 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 	if (err)
 		return err;
 	memcpy(b + TX_PREFIX, frame, len);
+	if (dur)	/* tx.md "HT rates": duration field */
+		put_unaligned_le16(dur, b + TX_PREFIX + 2);
 	q->qtime[slot] = ktime_get();
 
 	d[0] = cpu_to_le32(TXD_SOF | TXD_EOF | TXD_IOC |
@@ -359,8 +381,13 @@ void bcm4360_txs_hist_log(struct bcm4360_dev *dev)
 	memset(dev->txd, 0, sizeof(dev->txd));
 
 	for (i = 0; i < ARRAY_SIZE(dev->rate_hist) && dev->rate_hist[i].n; i++)
-		dev_info(&dev->pdev->dev, "tx rates %u/%u kbit/s: %u frames, %u + %u transmissions, %u acked\n",
-			 dev->rate_hist[i].r0 * 500, dev->rate_hist[i].r1 * 500,
+		dev_info(&dev->pdev->dev, "tx rates %s%u/%s%u: %u frames, %u + %u transmissions, %u acked\n",
+			 dev->rate_hist[i].r0 & BCM4360_RATE_HT ? "MCS" : "kbit/s ",
+			 dev->rate_hist[i].r0 & BCM4360_RATE_HT ?
+			 dev->rate_hist[i].r0 & 7 : dev->rate_hist[i].r0 * 500,
+			 dev->rate_hist[i].r1 & BCM4360_RATE_HT ? "MCS" : "kbit/s ",
+			 dev->rate_hist[i].r1 & BCM4360_RATE_HT ?
+			 dev->rate_hist[i].r1 & 7 : dev->rate_hist[i].r1 * 500,
 			 dev->rate_hist[i].n, dev->rate_hist[i].tx0,
 			 dev->rate_hist[i].tx1, dev->rate_hist[i].acked);
 	memset(dev->rate_hist, 0, sizeof(dev->rate_hist));
