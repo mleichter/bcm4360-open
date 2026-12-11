@@ -20,6 +20,10 @@ static int txidx = 127;
 module_param(txidx, int, 0644);
 MODULE_PARM_DESC(txidx, "fixed TX gain index 64-127, higher = lower power (applied at interface up)");
 
+static int txrate;
+module_param(txrate, int, 0644);
+MODULE_PARM_DESC(txrate, "TX rate in 500 kbit/s units (2,4,11,22 CCK 2.4 GHz only; 12-108 OFDM); 0 = 1 Mbit/s on 2.4 GHz, 6 Mbit/s on 5 GHz");
+
 #define BCM4360_IRQS		(IRQ_DMA | IRQ_TXSTATUS)
 
 #define PCI_INT_MASK		0x94	/* rx.md "Host interrupt routing" */
@@ -189,7 +193,7 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	bool g5 = (dev->chanspec & 0xc000) == 0xc000;
 	unsigned int fifo;
 	bool ack;
-	int err;
+	int err, rate;
 
 	if (!tx || !dev->started || !tx_channel_ok(dev->chanspec) ||
 	    skb->len < 10) {
@@ -204,10 +208,12 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	      !is_multicast_ether_addr(h->addr1) &&
 	      !ieee80211_is_ctl(h->frame_control);
 
+	/* default: lowest mandatory rate, 1 Mbit/s CCK or 6 Mbit/s OFDM */
+	rate = READ_ONCE(txrate);
+	if (!rate || (g5 && rate < 12))
+		rate = g5 ? 12 : 2;
 	spin_lock_bh(&dev->tx_lock);
-	/* lowest mandatory rate: 1 Mbit/s CCK, or 6 Mbit/s OFDM on 5 GHz */
-	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len,
-			       g5 ? 12 : 2, ack);
+	err = bcm4360_tx_queue(dev, fifo, skb, skb->data, skb->len, rate, ack);
 	if (!err && bcm4360_tx_full(dev, fifo))
 		ieee80211_stop_queues(hw);
 	spin_unlock_bh(&dev->tx_lock);

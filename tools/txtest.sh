@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Transmit test: swap wl for bcm4360.ko (stage 16, tx=1), inject probe
 # requests on each channel at each TX gain index with txprobe.py, swap back.
-# Usage (as root): tools/txtest.sh LOGDIR "CHANNELS" "INDICES" [COUNT]
+# Usage (as root): [TXARGS="txrate=12"] tools/txtest.sh LOGDIR "CHANNELS" "INDICES" [COUNT]
 #   e.g. tools/txtest.sh ~/logs "1 44" "127 112 96 80" 20
 # Higher index = lower power; the driver accepts 64-127. Transmits only on
 # 2.4 GHz channels 1-11 and 5 GHz channels 36-48. Only counts are printed.
@@ -39,7 +39,7 @@ trap restore EXIT
 
 rmmod wl || exit 1
 modprobe mac80211 || exit 1
-insmod "$KO" stage=16 tx=1 txidx=127 || exit 1
+insmod "$KO" stage=16 tx=1 txidx=127 ${TXARGS:-} || exit 1
 PHY=
 for i in $(seq 1 20); do
   PHY=$(ls /sys/bus/pci/drivers/bcm4360/*/ieee80211/ 2>/dev/null | head -1)

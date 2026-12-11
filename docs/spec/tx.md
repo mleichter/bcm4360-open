@@ -1,8 +1,8 @@
 # Transmit path
 
 Status: draft, from the proprietary driver's transmit code (D11 core
-revision 42 branch) and the mmiotrace of a scan; not yet verified on
-hardware. Builds on [rx.md](rx.md) (DMA descriptors, interrupts) and
+revision 42 branch) and the mmiotrace of a scan. Verified on hardware on
+5 GHz (see "Verification"); 2.4 GHz open. Builds on [rx.md](rx.md) (DMA descriptors, interrupts) and
 [bring-up.md](bring-up.md) phase 8c (ring allocation, engine enable).
 
 ## Overview
@@ -184,3 +184,19 @@ Higher indices mean lower gain: in both TX gain tables (2.4 and 5 GHz) the
 gain fields and the baseband multiplier fall monotonically towards index
 127. wl starts at index 64 with power control on. A channel set must keep
 power control off in this mode (step 5.15 restores it otherwise).
+
+## Verification
+
+2026-12-11, open driver stage 16 with `tx=1`, broadcast probe requests
+(wildcard SSID) injected from a random locally administered address, 20
+per step, one core, 6 Mbit/s OFDM on 5 GHz and 1 Mbit/s CCK on 2.4 GHz:
+
+- TX status matches wl's form: package 1 word 0 = `0x00030103` +
+  slot << 25 (the frame ID as written), word 1 counts 1, 2, 3, … (inferred:
+  the sequence number the hardware assigned), one transmission per frame;
+  package 2 word 3 low half `0x0006` as in wl's status.
+- Channel 44: two access points answered with probe responses addressed
+  to the test address at TX gain index 80 (80 responses to 20 requests;
+  access points repeat unacknowledged responses), none at indices 96–127.
+- Channel 1 (1 Mbit/s CCK): no response at indices 80–127, although
+  access points are received there at up to −48 dBm. Open.
