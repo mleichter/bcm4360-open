@@ -130,8 +130,10 @@ bool bcm4360_rx_frame(const u8 *buf, const u8 **frame, unsigned int *len)
 
 void bcm4360_mac_enable(struct bcm4360_dev *dev)
 {
-	bcm4360_macctl_mod(dev, MACCTL_PROMISC | MACCTL_ENABLED,
-			   MACCTL_PROMISC | MACCTL_ENABLED);
+	u32 f = dev->hw ? dev->rx_filter : MACCTL_PROMISC;
+
+	bcm4360_macctl_mod(dev, MACCTL_PROMISC | MACCTL_BCN_ALL | MACCTL_ENABLED,
+			   f | MACCTL_ENABLED);
 	d11_write32(dev, D11_IRQ_REASON, IRQ_MAC_SUSPENDED);
 	d11_read32(dev, D11_IRQ_REASON);
 }

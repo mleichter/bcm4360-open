@@ -195,7 +195,8 @@ static void tx_done(struct bcm4360_dev *dev, void *cookie,
 	info = IEEE80211_SKB_CB(skb);
 	ieee80211_tx_info_clear_status(info);
 	if (s) {
-		info->status.rates[0].count = s->attempts;
+		info->status.rates[0].count = max_t(int, s->attempts, 1);
+		info->status.rates[1].idx = -1;
 		if (s->acked && !(info->flags & IEEE80211_TX_CTL_NO_ACK))
 			info->flags |= IEEE80211_TX_STAT_ACK;
 	}
@@ -240,8 +241,19 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	      !is_multicast_ether_addr(h->addr1) &&
 	      !ieee80211_is_ctl(h->frame_control);
 
-	/* default: lowest mandatory rate, 1 Mbit/s CCK or 6 Mbit/s OFDM */
+	/*
+	 * Rate: the module parameter if set, else mac80211's choice for the
+	 * first attempt (station.md), else the lowest mandatory rate.
+	 */
 	rate = READ_ONCE(txrate);
+	if (!rate && info->control.rates[0].idx >= 0 &&
+	    !(info->control.rates[0].flags & (IEEE80211_TX_RC_MCS |
+					       IEEE80211_TX_RC_VHT_MCS))) {
+		struct ieee80211_rate *r = ieee80211_get_tx_rate(hw, info);
+
+		if (r)
+			rate = r->bitrate / 5;
+	}
 	if (!rate || (g5 && rate < 12))
 		rate = g5 ? 12 : 2;
 	spin_lock_bh(&dev->tx_lock);
@@ -345,12 +357,46 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 static int bcm4360_op_add_interface(struct ieee80211_hw *hw,
 				    struct ieee80211_vif *vif)
 {
-	return vif->type == NL80211_IFTYPE_MONITOR ? 0 : -EOPNOTSUPP;
+	struct bcm4360_dev *dev = hw_dev(hw);
+
+	if (vif->type == NL80211_IFTYPE_MONITOR)
+		return 0;
+	if (vif->type != NL80211_IFTYPE_STATION || dev->sta_vif)
+		return -EOPNOTSUPP;
+	dev->sta_vif = vif;
+	bcm4360_set_own_addr(dev, vif->addr);
+	bcm4360_set_bssid(dev, (const u8[ETH_ALEN]){}, vif->addr);
+	return 0;
 }
 
 static void bcm4360_op_remove_interface(struct ieee80211_hw *hw,
 					struct ieee80211_vif *vif)
 {
+	struct bcm4360_dev *dev = hw_dev(hw);
+	static const u8 zero[ETH_ALEN];
+
+	if (vif != dev->sta_vif)
+		return;
+	bcm4360_set_bssid(dev, zero, zero);
+	bcm4360_set_own_addr(dev, zero);
+	dev->sta_vif = NULL;
+}
+
+static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
+					struct ieee80211_vif *vif,
+					struct ieee80211_bss_conf *info,
+					u64 changed)
+{
+	struct bcm4360_dev *dev = hw_dev(hw);
+
+	if (vif != dev->sta_vif)
+		return;
+	if (changed & BSS_CHANGED_BSSID)
+		bcm4360_set_bssid(dev, info->bssid ?: (const u8[ETH_ALEN]){},
+				  vif->addr);
+	if (changed & BSS_CHANGED_ASSOC)
+		dev_info(&dev->pdev->dev, "%s\n",
+			 vif->cfg.assoc ? "associated" : "disassociated");
 }
 
 /* chanspec.md: 20 MHz, or 40 MHz by centre channel and sideband */
@@ -403,9 +449,20 @@ static void bcm4360_op_configure_filter(struct ieee80211_hw *hw,
 					unsigned int changed_flags,
 					unsigned int *total_flags, u64 multicast)
 {
-	/* always promiscuous with control frames (rx.md) */
-	*total_flags &= FIF_ALLMULTI | FIF_FCSFAIL | FIF_CONTROL |
-			FIF_OTHER_BSS | FIF_BCN_PRBRESP_PROMISC;
+	struct bcm4360_dev *dev = hw_dev(hw);
+	u32 f = 0;
+
+	/* station.md "Filters"; multicast is always accepted */
+	*total_flags &= FIF_ALLMULTI | FIF_CONTROL | FIF_OTHER_BSS |
+			FIF_BCN_PRBRESP_PROMISC;
+	if (*total_flags & FIF_OTHER_BSS)
+		f |= MACCTL_PROMISC_ONLY;
+	if (*total_flags & FIF_CONTROL)
+		f |= MACCTL_KEEP_CTL;
+	if (*total_flags & FIF_BCN_PRBRESP_PROMISC)
+		f |= MACCTL_BCN_ALL;
+	dev->rx_filter = f;
+	bcm4360_macctl_mod(dev, MACCTL_PROMISC | MACCTL_BCN_ALL, f);
 }
 
 static const struct ieee80211_ops bcm4360_ops = {
@@ -417,6 +474,7 @@ static const struct ieee80211_ops bcm4360_ops = {
 	.remove_interface	= bcm4360_op_remove_interface,
 	.config			= bcm4360_op_config,
 	.configure_filter	= bcm4360_op_configure_filter,
+	.bss_info_changed	= bcm4360_op_bss_info_changed,
 	.add_chanctx		= ieee80211_emulate_add_chanctx,
 	.remove_chanctx		= ieee80211_emulate_remove_chanctx,
 	.change_chanctx		= ieee80211_emulate_change_chanctx,
@@ -463,11 +521,19 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev)
 	}
 	hw->wiphy->bands[NL80211_BAND_2GHZ] = b2;
 	hw->wiphy->bands[NL80211_BAND_5GHZ] = b5;
-	hw->wiphy->interface_modes = BIT(NL80211_IFTYPE_MONITOR);
+	hw->wiphy->interface_modes = BIT(NL80211_IFTYPE_MONITOR) |
+				     BIT(NL80211_IFTYPE_STATION);
+	hw->max_rates = 1;
+	hw->max_rate_tries = 7;
+	ieee80211_hw_set(hw, REPORTS_TX_ACK_STATUS);
 	ieee80211_hw_set(hw, RX_INCLUDES_FCS);
 	ieee80211_hw_set(hw, SIGNAL_DBM);
-	/* the station address location in the SPROM is not specified yet */
-	eth_random_addr(addr);
+	/* station.md "Station address"; random if the SPROM has none */
+	ether_addr_copy(addr, dev->srom.macaddr);
+	if (!is_valid_ether_addr(addr)) {
+		dev_warn(d, "no valid address in the SPROM, using a random one\n");
+		eth_random_addr(addr);
+	}
 	SET_IEEE80211_PERM_ADDR(hw, addr);
 
 	/* rx.md "Host interrupt routing": D11 core bit in PCI config 0x94 */
@@ -490,7 +556,7 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev)
 		devm_free_irq(d, dev->pdev->irq, dev);
 		goto free;
 	}
-	dev_info(d, "registered %s (monitor mode only)\n", wiphy_name(hw->wiphy));
+	dev_info(d, "registered %s (monitor, station)\n", wiphy_name(hw->wiphy));
 	return 0;
 free:
 	ieee80211_free_hw(hw);

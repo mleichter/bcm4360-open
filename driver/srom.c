@@ -58,6 +58,10 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 	s->boardflags = w[0x042] | (u32)w[0x043] << 16;
 	s->boardflags2 = w[0x044] | (u32)w[0x045] << 16;
 	s->boardflags3 = w[0x046] | (u32)w[0x047] << 16;
+	for (i = 0; i < 3; i++) {
+		s->macaddr[2 * i] = w[0x048 + i] >> 8;
+		s->macaddr[2 * i + 1] = w[0x048 + i] & 0xff;
+	}
 	s->pdoff2g40 = w[0x064];
 	s->ledbh[0] = w[0x04d] & 0xff;
 	s->ledbh[1] = w[0x04d] >> 8;

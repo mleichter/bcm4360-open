@@ -12,6 +12,7 @@
 #include <linux/pci.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
+#include <linux/if_ether.h>
 
 /* --- firmware (spec: firmware.md) --- */
 #define BCM4360_FW_UCODE	"bcm4360-open/ucode42.bin"
@@ -86,6 +87,9 @@
 #define  MACCTL_INFRA		0x00020000
 #define  MACCTL_PROMISC		0x01400000	/* promiscuous + keep control */
 #define  MACCTL_AWAKE		0x04000000
+#define  MACCTL_BCN_ALL		0x00100000	/* beacons of all networks */
+#define  MACCTL_KEEP_CTL	0x00400000
+#define  MACCTL_PROMISC_ONLY	0x01000000
 #define D11_IRQ_REASON		0x0128
 #define  IRQ_MAC_SUSPENDED	0x00000001
 #define  IRQ_DMA		0x00008000
@@ -189,6 +193,7 @@ struct bcm4360_srom {
 	u32 boardflags, boardflags2, boardflags3;
 	u8 txchain, rxchain;
 	u8 ledbh[4];		/* LED behaviour per GPIO 0-3 (srom.md) */
+	u8 macaddr[ETH_ALEN];	/* station.md: words 0x048-0x04a, high byte first */
 	u8 epagain2g, pdgain2g, femctrl, epagain5g, pdgain5g;
 	u16 rpcal2g, rpcal5g[4];
 	u16 rxgainerr2g;
@@ -262,6 +267,8 @@ struct bcm4360_dev {
 	unsigned int rx_rd, rx_wr;	/* next slot to read / first not posted */
 	spinlock_t io_lock;		/* BAR0 window and the access through it */
 	struct ieee80211_hw *hw;	/* NULL unless registered (stage 16) */
+	struct ieee80211_vif *sta_vif;	/* station interface, if any */
+	u32 rx_filter;			/* MAC control filter bits (station.md) */
 	bool started;			/* mac80211 start() .. stop() */
 	bool irq_on;
 	struct bcm4360_txq txq[BCM4360_TX_RINGS];
@@ -361,6 +368,8 @@ void bcm4360_crs_hold(struct bcm4360_dev *dev);
 void bcm4360_crs_release(struct bcm4360_dev *dev);
 void bcm4360_reset_cca(struct bcm4360_dev *dev);
 void bcm4360_idle_tssi(struct bcm4360_dev *dev);
+void bcm4360_set_own_addr(struct bcm4360_dev *dev, const u8 *addr);
+void bcm4360_set_bssid(struct bcm4360_dev *dev, const u8 *bssid, const u8 *own);
 void bcm4360_txpwr_setup(struct bcm4360_dev *dev);
 void bcm4360_txpwr_enable(struct bcm4360_dev *dev);
 void bcm4360_txpwr_log(struct bcm4360_dev *dev, const char *what);
