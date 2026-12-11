@@ -9,6 +9,8 @@
 
 #define AMT_OWN		63
 #define AMT_BSSID	62
+#define AMT_PEER	0
+#define AMT_ATTR_PEER	0x8004
 #define AMT_ATTR_OWN	0x8008
 #define AMT_ATTR_INFRA	0x8006
 #define TMPL_HDR	0x30
@@ -56,6 +58,12 @@ void bcm4360_set_bssid(struct bcm4360_dev *dev, const u8 *bssid, const u8 *own)
 	d11_write32(dev, D11_TMPL_ADDR, TMPL_HDR);
 	for (i = 0; i < sizeof(t); i += 4)
 		d11_write32(dev, D11_TMPL_DATA, get_unaligned_le32(t + i));
+}
+
+/* station.md: entry 0 = the peer (the access point); zero address clears it */
+void bcm4360_set_peer(struct bcm4360_dev *dev, const u8 *addr)
+{
+	amt_write(dev, AMT_PEER, addr, is_zero_ether_addr(addr) ? 0 : AMT_ATTR_PEER);
 }
 
 void bcm4360_set_pretbtt(struct bcm4360_dev *dev, u16 us)

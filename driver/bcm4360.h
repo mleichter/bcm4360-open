@@ -393,6 +393,7 @@ void bcm4360_reset_cca(struct bcm4360_dev *dev);
 void bcm4360_idle_tssi(struct bcm4360_dev *dev);
 void bcm4360_set_own_addr(struct bcm4360_dev *dev, const u8 *addr);
 void bcm4360_set_bssid(struct bcm4360_dev *dev, const u8 *bssid, const u8 *own);
+void bcm4360_set_peer(struct bcm4360_dev *dev, const u8 *addr);
 void bcm4360_set_pretbtt(struct bcm4360_dev *dev, u16 us);
 u64 bcm4360_tsf_read(struct bcm4360_dev *dev);
 void bcm4360_tsf_adopt(struct bcm4360_dev *dev, u64 tsf, u16 bi);

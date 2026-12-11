@@ -18,6 +18,7 @@ Work in progress. Each file documents one hardware area.
 | [txpower.md](txpower.md) | TX power control: estimated-power tables, setup, targets | draft, regulation verified on 2.4 and 5 GHz |
 | [station.md](station.md) | Station mode: own address, address match table, BSSID, filters | draft |
 | [tx.md](tx.md) | Transmit path: TX FIFOs, TX header, PHY TX control, PLCP, TX status, fixed TX power | draft, transmit verified on 2.4 and 5 GHz |
+| [ampdu.md](ampdu.md) | A-MPDU: block-ack sessions, receive and transmit | draft, receive side |
 
 Conventions: register numbers in hex. "PHY reg" means the AC-PHY register space,
 "radio reg" the 2069 radio register space; both are reached indirectly (see

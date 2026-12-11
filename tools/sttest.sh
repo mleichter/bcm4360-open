@@ -5,6 +5,8 @@
 # gateway, swap back. Prints only states, counts, signal and rates: no
 # addresses, network names or IP addresses.
 # Usage (as root): [STARGS="txpwr=40"] [RTS=500] [ROAM=4] tools/sttest.sh LOGDIR [PINGS]
+#   DL=url  afterwards: download url over the interface for up to 30 s and
+#           print the size and speed (receive throughput)
 #   RTS=n   afterwards: RTS threshold n bytes and 100 pings of 1200 bytes
 #   ROAM=n  afterwards: n roams (wpa_supplicant reassociation) to another
 #           access point of the same network, 20 pings after each; roam k
@@ -92,6 +94,11 @@ pinggw() {	# $1 count, $2 size, $3 label
   [[ -n $gw ]] || { echo "$3: no IPv4 default route"; return; }
   ping -c "$1" -s "$2" -i 0.3 -I "$IF" "$gw" | grep -E 'packets|rtt' | sed "s/^/$3: /"
 }
+
+if [[ $st == connected && -n ${DL:-} ]]; then
+  curl -s --interface "$IF" --max-time 30 -o /dev/null -w '%{size_download} %{speed_download}\n' "$DL" |
+    awk '{printf "download: %.1f MB, %.1f Mbit/s\n", $1/1e6, $2*8/1e6}'
+fi
 
 if [[ $st == connected && -n ${RTS:-} ]]; then
   PHY=$(ls /sys/bus/pci/drivers/bcm4360/*/ieee80211/ | head -1)

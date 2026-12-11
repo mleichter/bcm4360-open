@@ -44,6 +44,10 @@ static bool ht;
 module_param(ht, bool, 0444);
 MODULE_PARM_DESC(ht, "Advertise and use HT (MCS 0-7, 20 MHz, one stream); default off until verified");
 
+static bool rxba = true;
+module_param(rxba, bool, 0644);
+MODULE_PARM_DESC(rxba, "With ht=1: accept receive block-ack sessions (A-MPDU from the peer)");
+
 static bool itssi = true;
 module_param(itssi, bool, 0644);
 MODULE_PARM_DESC(itssi, "TX power control: measure the idle TSSI per channel set (default on; off = reset value 0x25c)");
@@ -562,6 +566,7 @@ static void bcm4360_op_remove_interface(struct ieee80211_hw *hw,
 	if (vif != dev->sta_vif)
 		return;
 	bcm4360_set_bssid(dev, zero, zero);
+	bcm4360_set_peer(dev, zero);
 	bcm4360_set_own_addr(dev, zero);
 	dev->sta_vif = NULL;
 }
@@ -578,6 +583,8 @@ static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
 	if (changed & BSS_CHANGED_BSSID) {
 		bcm4360_set_bssid(dev, info->bssid ?: (const u8[ETH_ALEN]){},
 				  vif->addr);
+		/* station.md AMT entry 0: the peer (ampdu.md "Receive") */
+		bcm4360_set_peer(dev, info->bssid ?: (const u8[ETH_ALEN]){});
 		/* station.md "Beacon timing": at join */
 		if (info->bssid && !is_zero_ether_addr(info->bssid))
 			bcm4360_set_pretbtt(dev, 0x400);
@@ -605,12 +612,28 @@ static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
 	}
 }
 
-/* No A-MPDU yet (plan step 3): decline block-ack sessions both ways. */
+/*
+ * ampdu.md "Receive": accepting a session needs nothing from the hardware
+ * (the microcode sends the block acks; mac80211 reorders). No transmit
+ * aggregation yet.
+ */
 static int bcm4360_op_ampdu_action(struct ieee80211_hw *hw,
 				   struct ieee80211_vif *vif,
 				   struct ieee80211_ampdu_params *params)
 {
-	return -EOPNOTSUPP;
+	switch (params->action) {
+	case IEEE80211_AMPDU_RX_START:
+		if (!READ_ONCE(rxba))
+			return -EOPNOTSUPP;
+		fallthrough;
+	case IEEE80211_AMPDU_RX_STOP:
+		dev_info(&hw_dev(hw)->pdev->dev, "rx block ack session %s, tid %u, window %u\n",
+			 params->action == IEEE80211_AMPDU_RX_START ? "started" : "stopped",
+			 params->tid, params->buf_size);
+		return 0;
+	default:
+		return -EOPNOTSUPP;
+	}
 }
 
 static u64 bcm4360_op_get_tsf(struct ieee80211_hw *hw,
@@ -751,8 +774,9 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev)
 	if (ht) {	/* tx.md "HT rates": MCS 0-7, 20 MHz, no short GI */
 		struct ieee80211_sta_ht_cap hc = {
 			.ht_supported = true,
-			.ampdu_factor = IEEE80211_HT_MAX_AMPDU_8K,
-			.ampdu_density = IEEE80211_HT_MPDU_DENSITY_NONE,
+			/* ampdu.md "Receive": wl's values */
+			.ampdu_factor = IEEE80211_HT_MAX_AMPDU_64K,
+			.ampdu_density = IEEE80211_HT_MPDU_DENSITY_4,
 			.mcs.rx_mask = { 0xff },
 			.mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED,
 		};
@@ -769,6 +793,9 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev)
 	hw->queues = IEEE80211_NUM_ACS;
 	hw->max_rates = 2;
 	hw->max_rate_tries = 7;
+	if (ht)
+		ieee80211_hw_set(hw, AMPDU_AGGREGATION);	/* receive side only */
+	hw->max_rx_aggregation_subframes = 64;
 	ieee80211_hw_set(hw, REPORTS_TX_ACK_STATUS);
 	ieee80211_hw_set(hw, RX_INCLUDES_FCS);
 	ieee80211_hw_set(hw, SIGNAL_DBM);
