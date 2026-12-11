@@ -1,8 +1,8 @@
 # Station mode: addresses, filters, association
 
 Status: draft, from the proprietary driver's MAC code and the mmiotrace
-of wl loading and connecting to an access point (WPA2, 5 GHz). Hardware
-test pending.
+of wl loading and connecting to an access point (WPA2, 5 GHz). The open
+driver connects to a WPA2 network with it (see "Verification").
 
 The microcode receives, acknowledges and filters frames by the addresses
 in the receive address match table, the MAC control register (rx.md "MAC
@@ -15,7 +15,7 @@ it.
 
 Source: SPROM words `0x048`–`0x04a` ([srom.md](srom.md)); each word holds
 two address bytes, high byte first (byte 0 = bits 8–15 of word `0x048`).
-To be verified on hardware (see "Verification").
+Verified: equals the address wl uses.
 
 The address goes to two places:
 
@@ -86,4 +86,8 @@ When the BSSID changes (wl: on join, cleared on leave):
 
 ## Verification
 
-Pending.
+2026-12-11, MacBookPro11,1, NetworkManager with wpa_supplicant, 5 GHz
+WPA2 (CCMP) network, `tx=1 txpc=1`: the address read from the SPROM is
+the one wl uses; authentication, association and the 4-way handshake
+completed within 0.05 s, DHCPv4 and DHCPv6 obtained leases, and the
+connection held until the test ended it after about 90 s.

@@ -58,13 +58,17 @@ if [[ -n $OLDADDR ]]; then
   echo "interface up; permanent address same as with wl: $s"
 fi
 
+# the interface may still be renamed by udev: resolve it again each time
+ifname() { ls /sys/bus/pci/drivers/bcm4360/*/net/ 2>/dev/null | head -1; }
 last=
 for i in $(seq 1 90); do
+  IF=$(ifname)
   st=$(nmcli -t -f DEVICE,STATE d | awk -F: -v d="$IF" '$1==d{print $2}')
   [[ $st != "$last" ]] && { echo "t=${i}s: $st"; last=$st; }
   [[ $st == connected ]] && break
   sleep 1
 done
+IF=$(ifname)
 echo "networks seen in scan: $(iw dev "$IF" scan dump 2>/dev/null | grep -c '^BSS')"
 iw dev "$IF" link | grep -E 'signal|tx bitrate|rx bitrate' | sed 's/^\s*/link: /'
 if [[ $st == connected ]]; then
