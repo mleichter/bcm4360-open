@@ -118,7 +118,11 @@ The MacBookPro11,1 SPROM holds exactly these pa2ga values. On hardware
 channel 1: index 21, estimated power 48 qdBm (= target), two access
 points answered (best with a fixed index: one, at index 24); channel 44
 right after channel 1: index 34, estimated 65 qdBm, still converging from
-channel 1's index (see "Start index").
+channel 1's index (see "Start index"). With the per-band start index and 60 probe
+requests per channel: channel 1 index 21, estimated 48 qdBm; channel 44
+(started at 64) index 43, estimated 48 qdBm, two access points answered
+on each channel. Cores 1 and 2 also read back estimates near 48 qdBm
+although only core 0 was selected in PHY TX control 0 (not explained).
 
 ## Open points
 
