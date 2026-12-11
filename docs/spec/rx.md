@@ -101,9 +101,33 @@ wl's running value is `0x44020403`; in monitor mode it sets `0x01400000`.
 To enable the MAC: set bit 0, then write 1 to the MAC interrupt status
 `0x128` (acknowledging "MAC suspended") and read it back.
 
+## Host interrupt routing
+
+The device raises the legacy PCI interrupt (INTx; wl uses it, not MSI).
+The PCIe Gen2 core forwards a backplane core's interrupt when that core's
+bit is set in PCI configuration register `0x94`: bit 8 + *core index*
+(index in enumeration order, bring-up phase 2). wl sets it while bringing
+the interface up; for the D11 core (index 1 here) that is bit 9.
+
 ## Receive interrupt
 
 MAC interrupt status `0x128` bit 15 signals a DMA interrupt. The FIFO-0
 interrupt status at `0x20` then has bit 16 set for received data; writing
 the bit back clears it. wl then reads status 0 and processes the filled
 buffers. A polling driver can read status 0 directly.
+
+Masks: FIFO-0 interrupt mask `0x24` = `0x00010000` (set in bring-up);
+MAC interrupt mask `0x12c` (wl's running value `0xb0e7a860`, which
+includes bit 15). wl's handler writes 0 to the MAC mask, handles the
+causes, and writes the mask back.
+
+## Rate and signal
+
+The 6-byte PLCP header in front of the frame is the received one
+(IEEE 802.11): for CCK its first byte is the rate in units of 100 kbit/s,
+for OFDM bits 0–3 of the first byte are the rate code of the SIGNAL field.
+HT and VHT frames begin with a legacy SIGNAL field of 6 Mbit/s.
+
+RX header bytes `0x09`–`0x0b` (inferred): one signed value per receive
+core in dBm; the strongest is used as the frame's signal level. Not yet
+compared with wl's values.

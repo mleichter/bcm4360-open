@@ -31,22 +31,36 @@ static int bcm4360_set_window(struct bcm4360_dev *dev, u32 addr)
 /* Put back the window the firmware/BIOS left, so other users find it. */
 void bcm4360_restore_window(struct bcm4360_dev *dev)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&dev->io_lock, flags);
 	pci_write_config_dword(dev->pdev, BCMA_PCI_BAR0_WIN, dev->saved_win);
 	dev->cur_win = ~0U;
+	spin_unlock_irqrestore(&dev->io_lock, flags);
 }
 
 u32 bcm4360_read32(struct bcm4360_dev *dev, u32 addr)
 {
-	if (bcm4360_set_window(dev, addr))
-		return ~0U;
-	return ioread32(dev->regs + (addr & ~BCM4360_WIN_MASK));
+	unsigned long flags;
+	u32 v = ~0U;
+
+	spin_lock_irqsave(&dev->io_lock, flags);
+	if (!bcm4360_set_window(dev, addr))
+		v = ioread32(dev->regs + (addr & ~BCM4360_WIN_MASK));
+	spin_unlock_irqrestore(&dev->io_lock, flags);
+	return v;
 }
 
 u16 bcm4360_read16(struct bcm4360_dev *dev, u32 addr)
 {
-	if (bcm4360_set_window(dev, addr))
-		return 0xffff;
-	return ioread16(dev->regs + (addr & ~BCM4360_WIN_MASK));
+	unsigned long flags;
+	u16 v = 0xffff;
+
+	spin_lock_irqsave(&dev->io_lock, flags);
+	if (!bcm4360_set_window(dev, addr))
+		v = ioread16(dev->regs + (addr & ~BCM4360_WIN_MASK));
+	spin_unlock_irqrestore(&dev->io_lock, flags);
+	return v;
 }
 
 static void wt_rec(struct bcm4360_dev *dev, u32 addr, u32 val, u8 width)
@@ -97,18 +111,24 @@ void bcm4360_wt_dump(struct bcm4360_dev *dev, const char *what)
 
 void bcm4360_write32(struct bcm4360_dev *dev, u32 addr, u32 val)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&dev->io_lock, flags);
 	wt_rec(dev, addr, val, 4);
-	if (bcm4360_set_window(dev, addr))
-		return;
-	iowrite32(val, dev->regs + (addr & ~BCM4360_WIN_MASK));
+	if (!bcm4360_set_window(dev, addr))
+		iowrite32(val, dev->regs + (addr & ~BCM4360_WIN_MASK));
+	spin_unlock_irqrestore(&dev->io_lock, flags);
 }
 
 void bcm4360_write16(struct bcm4360_dev *dev, u32 addr, u16 val)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&dev->io_lock, flags);
 	wt_rec(dev, addr, val, 2);
-	if (bcm4360_set_window(dev, addr))
-		return;
-	iowrite16(val, dev->regs + (addr & ~BCM4360_WIN_MASK));
+	if (!bcm4360_set_window(dev, addr))
+		iowrite16(val, dev->regs + (addr & ~BCM4360_WIN_MASK));
+	spin_unlock_irqrestore(&dev->io_lock, flags);
 }
 
 struct bcm4360_core *bcm4360_find_core(struct bcm4360_dev *dev, u16 id)

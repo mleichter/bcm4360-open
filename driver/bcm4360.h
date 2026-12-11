@@ -10,6 +10,7 @@
 #include <linux/bcma/bcma_driver_chipcommon.h>
 #include <linux/bcma/bcma_regs.h>
 #include <linux/pci.h>
+#include <linux/spinlock.h>
 #include <linux/types.h>
 
 /* --- firmware (spec: firmware.md) --- */
@@ -73,16 +74,21 @@
 #define  DMA_TX_CTL_ON		0x03780841
 #define  DMA_RX_CTL_ON		0x036c0851
 #define  DMA_ADDR_HI_PCIE	0x80000000	/* inferred */
-#define D11_UNKNOWN_024		0x0024
+#define D11_FIFO0_INTSTAT	0x0020		/* rx.md "Receive interrupt" */
+#define  FIFO_INT_RX		0x00010000
+#define D11_FIFO0_INTMASK	0x0024
 #define D11_UNKNOWN_100		0x0100
 #define D11_MACCTL		0x0120
+#define  MACCTL_ENABLED		0x00000001
 #define  MACCTL_PSM_RUN		0x00000002
 #define  MACCTL_PSM_JMP0	0x00000004
 #define  MACCTL_IHR_ENABLED	0x00000400
 #define  MACCTL_INFRA		0x00020000
+#define  MACCTL_PROMISC		0x01400000	/* promiscuous + keep control */
 #define  MACCTL_AWAKE		0x04000000
 #define D11_IRQ_REASON		0x0128
 #define  IRQ_MAC_SUSPENDED	0x00000001
+#define  IRQ_DMA		0x00008000
 #define D11_IRQ_MASK		0x012c
 #define D11_TMPL_ADDR		0x0130
 #define D11_TMPL_DATA		0x0134
@@ -201,6 +207,14 @@ struct bcm4360_wt_ent {
 #define BCM4360_MHF_5G		BIT(1)
 #define BCM4360_MHF_BOTH	(BCM4360_MHF_2G | BCM4360_MHF_5G)
 
+struct ieee80211_hw;
+
+/* rx.md */
+#define BCM4360_RX_BUFS		64	/* ring slots used; end of table on the last */
+#define BCM4360_RX_BUF_SIZE	4096
+#define BCM4360_RX_OFFSET	40	/* bits 1-7 of DMA_RX_CTL_ON */
+#define BCM4360_RX_PLCP_LEN	6
+
 struct bcm4360_dev {
 	struct pci_dev *pdev;
 	void __iomem *regs;
@@ -215,8 +229,13 @@ struct bcm4360_dev {
 	u32 macctl;		/* last value written to MAC control */
 	struct bcm4360_ring tx[BCM4360_TX_RINGS];
 	struct bcm4360_ring rx;
-	void *rxbuf[64];		/* rx.md test buffers */
-	dma_addr_t rxbuf_dma[64];
+	void *rxbuf[BCM4360_RX_BUFS];	/* rx.md */
+	dma_addr_t rxbuf_dma[BCM4360_RX_BUFS];
+	unsigned int rx_rd, rx_wr;	/* next slot to read / first not posted */
+	spinlock_t io_lock;		/* BAR0 window and the access through it */
+	struct ieee80211_hw *hw;	/* NULL unless registered (stage 16) */
+	bool started;			/* mac80211 start() .. stop() */
+	bool irq_on;
 
 	u8 rc_bw;		/* RC calibration pass 0 (bring-up.md 9d) */
 	u8 rc_cap;		/* RC calibration pass 2 */
@@ -277,6 +296,15 @@ void bcm4360_report_d11(struct bcm4360_dev *dev, bool radio_id);
 void bcm4360_macctl_write(struct bcm4360_dev *dev, u32 val);
 void bcm4360_macctl_mod(struct bcm4360_dev *dev, u32 mask, u32 val);
 int bcm4360_rx_test(struct bcm4360_dev *dev, unsigned int ms);
+int bcm4360_rx_ring_start(struct bcm4360_dev *dev);
+int bcm4360_rx_poll(struct bcm4360_dev *dev,
+		    void (*cb)(struct bcm4360_dev *dev, const u8 *buf, void *ctx),
+		    void *ctx);
+bool bcm4360_rx_frame(const u8 *buf, const u8 **frame, unsigned int *len);
+void bcm4360_mac_enable(struct bcm4360_dev *dev);
+int bcm4360_mac_suspend(struct bcm4360_dev *dev);
+int bcm4360_mac80211_register(struct bcm4360_dev *dev);
+void bcm4360_mac80211_unregister(struct bcm4360_dev *dev);
 u16 bcm4360_shm_read16(struct bcm4360_dev *dev, u16 routing, u16 off);
 void bcm4360_shm_write16(struct bcm4360_dev *dev, u16 routing, u16 off, u16 val);
 int bcm4360_ucode_start(struct bcm4360_dev *dev);

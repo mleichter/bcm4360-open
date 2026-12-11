@@ -18,6 +18,8 @@
  *  14  then back to channel 1, then 5 GHz channel 38 at 40 MHz
  *  15  then channel rxch (20 MHz): post receive buffers, enable the MAC in
  *      promiscuous mode for rxms milliseconds and log statistics (rx.md)
+ *  16  operational: stages 1-11 plus the settings after the first channel,
+ *      then register with mac80211 (monitor mode only, receive only)
  *
  * Nothing is transmitted at any stage.
  */
@@ -30,7 +32,7 @@ static int wtrace;
 module_param(wtrace, int, 0444);
 MODULE_PARM_DESC(wtrace, "Debug: log all register writes of the last channel set (1)");
 module_param(stage, int, 0444);
-MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10, 11, 12, 13, 14 or 15");
+MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 or 16 (mac80211, monitor mode)");
 static unsigned int rxch = 1;
 module_param(rxch, uint, 0444);
 MODULE_PARM_DESC(rxch, "Stage 15: channel to receive on (20 MHz), default 1");
@@ -142,8 +144,8 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 	bcm4360_interference_on(dev);
 	/* chanset.md "Band init sequence", steps 4-10 at init */
 	err = bcm4360_mac_band_init(dev, false, false);
-	if (err)
-		return err;
+	if (err || stage == 16)
+		return err;	/* stage 16: operational, mac80211 takes over */
 	/* stage 12: channel change at runtime (chanset.md) */
 	if (stage == 12 && wtrace)
 		bcm4360_wt_start(dev);
@@ -184,8 +186,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	struct bcm4360_dev *dev;
 	int err;
 
-	if (stage < 0 || stage > 15) {
-		dev_err(&pdev->dev, "stage must be 0-15\n");
+	if (stage < 0 || stage > 16) {
+		dev_err(&pdev->dev, "stage must be 0-16\n");
 		return -EINVAL;
 	}
 
@@ -193,6 +195,7 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (!dev)
 		return -ENOMEM;
 	dev->pdev = pdev;
+	spin_lock_init(&dev->io_lock);
 	pci_set_drvdata(pdev, dev);
 
 	err = pcim_enable_device(pdev);
@@ -207,6 +210,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	dev->cur_win = ~0U;
 
 	err = bcm4360_bring_up(dev);
+	if (!err && stage == 16)
+		err = bcm4360_mac80211_register(dev);
 	if (err) {
 		bcm4360_teardown(dev);
 		return err;
@@ -218,7 +223,10 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 static void bcm4360_remove(struct pci_dev *pdev)
 {
-	bcm4360_teardown(pci_get_drvdata(pdev));
+	struct bcm4360_dev *dev = pci_get_drvdata(pdev);
+
+	bcm4360_mac80211_unregister(dev);
+	bcm4360_teardown(dev);
 }
 
 static const struct pci_device_id bcm4360_ids[] = {

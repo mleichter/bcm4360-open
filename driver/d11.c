@@ -368,7 +368,7 @@ int bcm4360_mac_setup(struct bcm4360_dev *dev)
 	d11_write32(dev, D11_UNKNOWN_188, 0x80000000);
 	d11_write32(dev, D11_UNKNOWN_18C, 0x02000000);
 	d11_write32(dev, D11_IRQ_REASON, 0x00004000);
-	d11_write32(dev, D11_UNKNOWN_024, 0x00010000);
+	d11_write32(dev, D11_FIFO0_INTMASK, 0x00010000);
 	bcm4360_d11_ioctl(dev, bcm4360_read32(dev, dev->d11->wrap + BCMA_IOCTL) |
 			  D11_IOCTL_MACPHY_CLK);
 	d11_write16(dev, D11_PWRUP_DELAY, 1500);	/* todo: derive from PMU */
