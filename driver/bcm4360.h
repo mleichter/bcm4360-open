@@ -270,11 +270,13 @@ struct bcm4360_dev {
 	u8 tx_cores;			/* transmit core mask (tx.md control 0) */
 	bool tx_fixed;			/* fixed TX gain, power control off (tx.md) */
 	bool tpc;			/* run the power control setup (txpower.md) */
+	bool itssi;			/* measure idle TSSI before it (phy-init.md 7) */
 	int tpc_cap;			/* target limit, qdBm per core */
 	u8 tpc_target[BCM4360_RF_CORES];
 	s8 tpc_saved[BCM4360_RF_CORES];	/* index saved at chanset 5.13, -1 none */
 	s8 tpc_band_idx[2][BCM4360_RF_CORES];	/* last index per band, -1 none */
 	bool tpc_g5;			/* band of tpc_saved */
+	u16 idle_tssi[BCM4360_RF_CORES];	/* last measurement (phy-init.md 7) */
 
 	u8 rc_bw;		/* RC calibration pass 0 (bring-up.md 9d) */
 	u8 rc_cap;		/* RC calibration pass 2 */
@@ -355,6 +357,10 @@ void bcm4360_tx_flush(struct bcm4360_dev *dev,
 				   const struct bcm4360_txs *s));
 void bcm4360_tx_power_fixed(struct bcm4360_dev *dev, u8 idx);
 int bcm4360_freq_range(struct bcm4360_dev *dev);
+void bcm4360_crs_hold(struct bcm4360_dev *dev);
+void bcm4360_crs_release(struct bcm4360_dev *dev);
+void bcm4360_reset_cca(struct bcm4360_dev *dev);
+void bcm4360_idle_tssi(struct bcm4360_dev *dev);
 void bcm4360_txpwr_setup(struct bcm4360_dev *dev);
 void bcm4360_txpwr_enable(struct bcm4360_dev *dev);
 void bcm4360_txpwr_log(struct bcm4360_dev *dev, const char *what);

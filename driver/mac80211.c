@@ -36,6 +36,10 @@ static int txpwr = 48;
 module_param(txpwr, int, 0644);
 MODULE_PARM_DESC(txpwr, "TX power control: cap of the per-core target in 0.25 dBm (default 48 = 12 dBm, wl's 2.4 GHz value)");
 
+static bool itssi = true;
+module_param(itssi, bool, 0644);
+MODULE_PARM_DESC(itssi, "TX power control: measure the idle TSSI per channel set (default on; off = reset value 0x25c)");
+
 #define BCM4360_IRQS		(IRQ_DMA | IRQ_TXSTATUS)
 
 #define PCI_INT_MASK		0x94	/* rx.md "Host interrupt routing" */
@@ -296,6 +300,7 @@ static int bcm4360_op_start(struct ieee80211_hw *hw)
 	if (tx && txpc) {
 		dev->tx_fixed = false;
 		dev->tpc = true;
+		dev->itssi = itssi;
 		tpc_cap_update(dev);
 		bcm4360_txpwr_setup(dev);
 		bcm4360_txpwr_enable(dev);
@@ -382,8 +387,10 @@ static int bcm4360_op_config(struct ieee80211_hw *hw, int radio_idx,
 		return 0;
 	if (dev->started)
 		bcm4360_mac_suspend(dev);
-	if (dev->tpc)
+	if (dev->tpc) {
 		tpc_cap_update(dev);
+		dev->itssi = READ_ONCE(itssi);
+	}
 	err = bcm4360_set_channel(dev, cs);
 	if (err)
 		dev_err(&dev->pdev->dev, "channel %04x: error %d\n", cs, err);

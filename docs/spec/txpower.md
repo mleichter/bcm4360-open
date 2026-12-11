@@ -126,8 +126,8 @@ although only core 0 was selected in PHY TX control 0 (not explained).
 
 ## Open points
 
-- Idle TSSI measurement ([phy-init.md](phy-init.md) step 7); the driver
-  writes the default `0x25c` for every core, wl measured `0x270`,
-  `0x25c`, `0x264` on channel 1.
+- Idle TSSI: the open driver measures it ([phy-init.md](phy-init.md) step
+  7) before every power control setup; hardware comparison with wl's
+  values pending.
 - Per-rate power offsets (SPROM *…po* fields) and PHY TX control 1.
 - Antenna gain.

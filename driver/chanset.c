@@ -1351,6 +1351,21 @@ int bcm4360_freq_range(struct bcm4360_dev *dev)
 	return freq_range(dev);
 }
 
+void bcm4360_crs_hold(struct bcm4360_dev *dev)
+{
+	crs_hold(dev);
+}
+
+void bcm4360_crs_release(struct bcm4360_dev *dev)
+{
+	crs_release(dev);
+}
+
+void bcm4360_reset_cca(struct bcm4360_dev *dev)
+{
+	reset_cca(dev);
+}
+
 /* tx.md "Transmit power": fixed gain index, hardware power control off */
 void bcm4360_tx_power_fixed(struct bcm4360_dev *dev, u8 idx)
 {
