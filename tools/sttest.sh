@@ -9,7 +9,7 @@
 #   ROAM=n  afterwards: n roams (wpa_supplicant reassociation) to another
 #           access point of the same network, 20 pings after each; roam k
 #           takes the k-th strongest other one (cycling), so that weaker
-#           access points are visited too
+#           access points are visited too; ROAMPINGS=n pings per roam (20)
 set -u
 LOGDIR=${1:?log dir}
 PINGS=${2:-20}
@@ -128,7 +128,7 @@ if [[ $st == connected && -n ${ROAM:-} ]]; then
     t1=$(date +%s.%N)
     printf 'roam %d: to %s MHz (%s dBm): %s after %.1f s\n' "$k" "$tf" "$tsig" "$ok" \
       "$(awk -v a="$t0" -v b="$t1" 'BEGIN{print b-a}')"
-    pinggw 20 56 "ping after roam $k"
+    pinggw "${ROAMPINGS:-20}" 56 "ping after roam $k"
   done
   iw dev "$IF" station dump | grep -E 'tx packets|tx retries|tx failed|rx packets|signal avg' | sed 's/^\s*/station: /'
 fi

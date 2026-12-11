@@ -243,6 +243,7 @@ struct bcm4360_txq {
 	void *skb[BCM4360_TX_SLOTS];
 	u8 nent[BCM4360_TX_SLOTS];	/* rate entries in the TX header */
 	u8 rate[BCM4360_TX_SLOTS][2];	/* debug: their rates */
+	ktime_t qtime[BCM4360_TX_SLOTS];	/* debug: when queued */
 	unsigned int wr, rd;	/* next slot to fill / oldest pending */
 };
 
@@ -283,7 +284,11 @@ struct bcm4360_dev {
 	spinlock_t tx_lock;		/* txq */
 	unsigned int txs_logged;
 	struct { u32 w2, w3, w4; bool acked; unsigned int n; } txs_hist[12];	/* debug */
-	struct { u8 r0, r1; unsigned int n, tx0, tx1, acked; } rate_hist[12];	/* debug */
+	struct { u8 r0, r1; unsigned int n, tx0, tx1, acked; } rate_hist[32];	/* debug */
+	struct {			/* debug, per band: queue-to-status delay */
+		unsigned int n, lat[5], supr[16];	/* <1, <10, <100, <1000, >=1000 ms */
+		s64 max_us;
+	} txd[2];
 	unsigned int txs_since_cs;	/* debug: TX status since channel set */
 	u8 tx_cores;			/* transmit core mask (tx.md control 0) */
 	bool tx_fixed;			/* fixed TX gain, power control off (tx.md) */

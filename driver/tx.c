@@ -273,6 +273,7 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 	if (err)
 		return err;
 	memcpy(b + TX_PREFIX, frame, len);
+	q->qtime[slot] = ktime_get();
 
 	d[0] = cpu_to_le32(TXD_SOF | TXD_EOF | TXD_IOC |
 			   (slot == BCM4360_TX_SLOTS - 1 ? TXD_EOT : 0));
@@ -338,7 +339,24 @@ static void rate_hist_add(struct bcm4360_dev *dev, u8 r0, u8 r1,
 
 void bcm4360_txs_hist_log(struct bcm4360_dev *dev)
 {
-	int i;
+	int i, b;
+
+	for (b = 0; b < 2; b++) {
+		typeof(dev->txd[0]) *t = &dev->txd[b];
+
+		if (!t->n)
+			continue;
+		dev_info(&dev->pdev->dev,
+			 "tx delay %s GHz: %u frames, <1/<10/<100/<1000/>=1000 ms %u/%u/%u/%u/%u, max %lld ms\n",
+			 b ? "5" : "2.4", t->n, t->lat[0], t->lat[1], t->lat[2],
+			 t->lat[3], t->lat[4], div_s64(t->max_us, 1000));
+		for (i = 1; i < 16; i++)
+			if (t->supr[i])
+				dev_info(&dev->pdev->dev,
+					 "tx suppressed %s GHz: reason %d x%u\n",
+					 b ? "5" : "2.4", i, t->supr[i]);
+	}
+	memset(dev->txd, 0, sizeof(dev->txd));
 
 	for (i = 0; i < ARRAY_SIZE(dev->rate_hist) && dev->rate_hist[i].n; i++)
 		dev_info(&dev->pdev->dev, "tx rates %u/%u kbit/s: %u frames, %u + %u transmissions, %u acked\n",
@@ -402,6 +420,18 @@ int bcm4360_tx_status(struct bcm4360_dev *dev,
 		 * header reports an acknowledged frame with a 1 in the second
 		 * half, which is no transmission: count entry 0 only.
 		 */
+		{	/* debug: delay and suppression per band */
+			typeof(dev->txd[0]) *t =
+				&dev->txd[(dev->chanspec & 0xc000) == 0xc000];
+			s64 us = ktime_us_delta(ktime_get(), q->qtime[slot]);
+			int b = us < 1000 ? 0 : us < 10000 ? 1 : us < 100000 ? 2 :
+				us < 1000000 ? 3 : 4;
+
+			t->n++;
+			t->lat[b]++;
+			t->supr[s.supr]++;
+			t->max_us = max(t->max_us, us);
+		}
 		s.count[0] = w[2] & 0xff;
 		s.count[1] = q->nent[slot] >= 2 ? (w[2] >> 16) & 0xff : 0;
 		s.attempts = s.count[0] + s.count[1];
