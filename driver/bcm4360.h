@@ -402,6 +402,8 @@ void bcm4360_txpwr_setup(struct bcm4360_dev *dev);
 void bcm4360_txpwr_enable(struct bcm4360_dev *dev);
 void bcm4360_txpwr_log(struct bcm4360_dev *dev, const char *what);
 void bcm4360_txs_hist_log(struct bcm4360_dev *dev);
+void bcm4360_set_edca(struct bcm4360_dev *dev, unsigned int q, u16 txop,
+		      u16 cwmin, u16 cwmax, u8 aifs);
 void bcm4360_mac80211_unregister(struct bcm4360_dev *dev);
 u16 bcm4360_shm_read16(struct bcm4360_dev *dev, u16 routing, u16 off);
 void bcm4360_shm_write16(struct bcm4360_dev *dev, u16 routing, u16 off, u16 val);

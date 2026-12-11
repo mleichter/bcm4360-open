@@ -200,6 +200,31 @@ VHT by the MCS): 6, 12, 18, 24, 36, 48, 54, 54 Mbit/s (VHT MCS 8 and 9:
 the reference rate (the IEEE 802.11 control response rule; wl keeps a
 table per band for this), or 6 Mbit/s if there is none.
 
+## EDCA parameters
+
+Per transmit queue *q* (FIFO 0…3 = BK, BE, VI, VO; WMM access category
+ACI 0…3 = BE, BK, VI, VO maps to *q* = 1, 0, 2, 3) the microcode reads a
+block of 16 words in shared memory at byte (*q* + `0x12`) · `0x20`
+(`0x240`, `0x260`, `0x280`, `0x2a0`). wl writes it from the network's WMM
+parameter record (with the MAC suspended):
+
+| Word | Content |
+|---|---|
+| 0 | TXOP limit in µs (record value in units of 32 µs, shifted left by 5) |
+| 1 | CWmin = 2^ECWmin − 1 |
+| 2 | CWmax = 2^ECWmax − 1 |
+| 3 | current contention window = CWmin |
+| 4 | AIFSN (wl adds 1 for VI when its TXOP limit is 0) |
+| 5 | initial backoff: random value (16-bit register `0x65a`) & CWmin |
+| 6 | word 4 + word 5 |
+| 7 | previous value of word 7 with bit 8 set (inferred: "parameters changed") |
+| 8–15 | 0 |
+
+wl skips a queue whose AIFSN is outside 1–15. Observed at join (wl's
+station defaults, trace): BE (`0x260`) TXOP 0, CW 15/1023, AIFSN 3; BK
+(`0x240`) 0, 15/1023, 7; VI (`0x280`) 3008 µs, 7/15, 2; VO (`0x2a0`)
+1504 µs, 3/7, 2; word 7 = `0x0100` in each.
+
 ## TX status
 
 MAC interrupt status (`0x128`) bit 29 signals TX status; writing the bit

@@ -500,3 +500,35 @@ void bcm4360_tx_flush(struct bcm4360_dev *dev,
 		}
 	}
 }
+
+/*
+ * tx.md "EDCA parameters": block of queue @q (0-3 = BK, BE, VI, VO).
+ * @txop in µs. Logs the previous contents (debug). MAC suspended.
+ */
+void bcm4360_set_edca(struct bcm4360_dev *dev, unsigned int q, u16 txop,
+		      u16 cwmin, u16 cwmax, u8 aifs)
+{
+	u16 base = (q + 0x12) * 0x20, old[8], w[16] = {}, bo;
+	int i;
+
+	if (q > 3 || aifs < 1 || aifs > 15)
+		return;
+	if (q == 2 && !txop && aifs != 15)	/* as wl: VI without TXOP */
+		aifs++;
+	for (i = 0; i < 8; i++)
+		old[i] = bcm4360_shm_read16(dev, SHM_SHARED, base + 2 * i);
+	bo = d11_read16(dev, 0x65a) & cwmin;
+	w[0] = txop;
+	w[1] = cwmin;
+	w[2] = cwmax;
+	w[3] = cwmin;
+	w[4] = aifs;
+	w[5] = bo;
+	w[6] = aifs + bo;
+	w[7] = old[7] | 0x100;
+	for (i = 0; i < 16; i++)
+		bcm4360_shm_write16(dev, SHM_SHARED, base + 2 * i, w[i]);
+	dev_info(&dev->pdev->dev,
+		 "edca queue %u: txop %u us, cw %u/%u, aifsn %u (was %u, %u/%u, %u, w7 %04x)\n",
+		 q, txop, cwmin, cwmax, aifs, old[0], old[1], old[2], old[4], old[7]);
+}

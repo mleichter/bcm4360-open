@@ -636,6 +636,28 @@ static int bcm4360_op_ampdu_action(struct ieee80211_hw *hw,
 	}
 }
 
+/*
+ * tx.md "EDCA parameters". mac80211 queue numbers are VO, VI, BE, BK; the
+ * hardware's queues BK, BE, VI, VO.
+ */
+static int bcm4360_op_conf_tx(struct ieee80211_hw *hw,
+			      struct ieee80211_vif *vif,
+			      unsigned int link_id, u16 queue,
+			      const struct ieee80211_tx_queue_params *p)
+{
+	struct bcm4360_dev *dev = hw_dev(hw);
+
+	if (queue > 3)
+		return -EINVAL;
+	if (dev->started)
+		bcm4360_mac_suspend(dev);
+	bcm4360_set_edca(dev, 3 - queue, p->txop * 32, p->cw_min, p->cw_max,
+			 p->aifs);
+	if (dev->started)
+		bcm4360_mac_enable(dev);
+	return 0;
+}
+
 static u64 bcm4360_op_get_tsf(struct ieee80211_hw *hw,
 			      struct ieee80211_vif *vif)
 {
@@ -726,6 +748,7 @@ static const struct ieee80211_ops bcm4360_ops = {
 	.configure_filter	= bcm4360_op_configure_filter,
 	.bss_info_changed	= bcm4360_op_bss_info_changed,
 	.get_tsf		= bcm4360_op_get_tsf,
+	.conf_tx		= bcm4360_op_conf_tx,
 	.ampdu_action		= bcm4360_op_ampdu_action,
 	.add_chanctx		= ieee80211_emulate_add_chanctx,
 	.remove_chanctx		= ieee80211_emulate_remove_chanctx,
