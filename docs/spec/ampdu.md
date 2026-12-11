@@ -1,8 +1,8 @@
 # A-MPDU (aggregation)
 
 Status: draft. Receive side from the proprietary driver's block-ack
-receive code, verified on hardware; transmit side from its A-MPDU send
-and TX status code, untested.
+receive code; transmit side from its A-MPDU send and TX status code;
+both verified on hardware.
 
 ## Receive
 
@@ -101,3 +101,15 @@ byte 0 MPDUs sent, byte 1 MPDUs acknowledged with that entry.
 wl does not queue unacknowledged MPDUs again (unless the status reports
 suppression): it frees them and, when the receiver's window would stall,
 sends a block-ack request to move it on.
+
+### Verification (transmit)
+
+2026-12-11, 5 GHz, HT MCS 7, 20 MHz, 30 s download (the station's TCP
+acknowledgements form the aggregates): session on TID 0 (window 64, at
+most 32 MPDUs, density 5). 4557 statuses covered 37406 MPDUs; aggregate
+sizes 1 / 2–3 / 4–7 / 8–15 / 16+ MPDUs: 1687 / 153 / 276 / 1059 / 1382;
+4546 of the statuses reported a block ack. Compared with sending the same
+frames singly, the queue-to-status delay fell from mostly 10–100 ms
+(max about 120 ms) to under 10 ms for 70 % of the statuses (max 23 ms), and
+the transmit ring no longer overflowed. Throughput rose only slightly
+(26.5 Mbit/s), now limited by reception at one stream, 20 MHz.
