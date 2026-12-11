@@ -4,7 +4,9 @@ Status: derived from the reference driver's behaviour and its register
 accesses during reception. Verified on hardware (2026-12-11, polling, 2 s
 per channel, promiscuous): channel 1 22 frames, channel 44 115 frames,
 channel 104 210 frames, every FCS valid, the RX header's chanspec equal to
-the tuned channel. Register offsets are
+the tuned channel. Interrupt-driven reception through mac80211 (monitor
+interface, channels 1 and 44, 5 s each): 68 and 155 frames, none with a
+bad FCS. Register offsets are
 D11 core registers unless noted. The RX DMA engine and its ring are set up
 in bring-up phase 8c ([bring-up.md](bring-up.md)).
 
@@ -75,7 +77,7 @@ unless control bit 10 is set).
 |---|---|---|
 | `0x00` | length | see above |
 | `0x04` | PHY RX status 0 | bits 0–1: frame type; wl discards frames with bit 4, 8 or 9 set |
-| `0x06`–`0x0e` | PHY RX status 1–5 | PHY-specific, todo; observed: bytes `0x09`–`0x0b` vary per frame like a signed per-core signal level (around −90) |
+| `0x06`–`0x0e` | PHY RX status 1–5 | PHY-specific, todo; bytes `0x09`–`0x0b`: signal per receive core in dBm (signed; see "Rate and signal") |
 | `0x10` | RX status 1 | bit 0: frame discarded by wl (bad FCS); bit 2: 2 pad bytes precede the frame |
 | `0x12` | RX status 2 | bit 0: part of an A-MSDU; bits 1–2: its position |
 | `0x16` | chanspec | channel the frame was received on ([chanspec.md](chanspec.md)) |
@@ -107,7 +109,9 @@ The device raises the legacy PCI interrupt (INTx; wl uses it, not MSI).
 The PCIe Gen2 core forwards a backplane core's interrupt when that core's
 bit is set in PCI configuration register `0x94`: bit 8 + *core index*
 (index in enumeration order, bring-up phase 2). wl sets it while bringing
-the interface up; for the D11 core (index 1 here) that is bit 9.
+the interface up; for the D11 core (index 1 here) that is bit 9. Verified:
+after wl is unloaded the register still reads `0x00000200`, and with the
+bit set the driver receives by interrupt.
 
 ## Receive interrupt
 
@@ -128,6 +132,7 @@ The 6-byte PLCP header in front of the frame is the received one
 for OFDM bits 0–3 of the first byte are the rate code of the SIGNAL field.
 HT and VHT frames begin with a legacy SIGNAL field of 6 Mbit/s.
 
-RX header bytes `0x09`–`0x0b` (inferred): one signed value per receive
-core in dBm; the strongest is used as the frame's signal level. Not yet
-compared with wl's values.
+RX header bytes `0x09`–`0x0b`: one signed value per receive core in dBm;
+the strongest is used as the frame's signal level. Checked against wl: for
+two networks on channel 44 wl reports −51 dBm, the open driver measured
+−52 to −51 dBm over 5 s.

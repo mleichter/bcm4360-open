@@ -99,7 +99,7 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	st->band = g5 ? NL80211_BAND_5GHZ : NL80211_BAND_2GHZ;
 	st->freq = ieee80211_channel_to_frequency(ch, st->band);
 	st->rate_idx = plcp_rate_idx(plcp, g5);
-	/* rx.md: bytes 0x09-0x0b, per-core signal (inferred) */
+	/* rx.md: bytes 0x09-0x0b, signal per receive core in dBm */
 	for (i = 0x09; i <= 0x0b; i++)
 		if (buf[i] && (s8)buf[i] > sig)
 			sig = (s8)buf[i];
