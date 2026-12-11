@@ -121,14 +121,17 @@ frame to a unicast receiver and longer than the RTS threshold or marked
 for RTS, and, with its default setting, every A-MPDU sent at an HT or VHT
 rate. CTS-to-self is used for OFDM rates while 2.4 GHz protection is on.
 
-Entry 1 is the fallback for the retries after those at entry 0. The
-number of transmissions at entry 0 is the fallback threshold in shared
-memory ([bring-up.md](bring-up.md) 8b, step 11): byte `0x44` (3) for
-frames sent without RTS, byte `0x46` (2) for frames with RTS/CTS
-(inferred from their use: the trace shows exactly this split, below). The
-total is limited by the retry limits in scratch words 6 and 7 (7 and 6).
-Observed on hardware without RTS: up to 3 transmissions at entry 0, then
-up to 4 at entry 1. The open driver puts the first two rates of
+Entry 1 is the fallback for the retries after those at entry 0. wl
+writes two fallback thresholds to shared memory ([bring-up.md](bring-up.md)
+8b, step 11): byte `0x44` = 3 and byte `0x46` = 2, and the retry limits
+7 and 6 to scratch words 6 and 7. Observed on hardware: frames from the
+open driver switch to entry 1 after 3 transmissions at entry 0, with and
+without RTS/CTS, for up to 4 more at entry 1. wl's trace also has
+frames that switch after 2; all of them are rate-selected data frames
+sent through its A-MPDU path at HT/VHT rates (and protected by RTS).
+Which property selects the threshold of 2 is open: not RTS/CTS alone,
+and the TX header has no other per-frame bit wl sets for it.
+The open driver puts the first two rates of
 mac80211's retry chain into entries 0 and 1 (entry 0 twice if the chain
 has one usable rate).
 
@@ -203,14 +206,12 @@ CTS responses to them (wl compares the first with its RTS retry limit
 when the entry requests RTS); both 0 for frames without protection;
 words 1–3 copied by wl.
 
-In wl's trace (5 GHz, 403 statuses) the split is consistent: its
-rate-selected data frames (A-MPDUs, protected by RTS) report
-`0x00000101` / `0x01010001` (one RTS, one CTS, one data transmission),
-and those that fell back report `0x01010002` / `0x03030001` (three RTS
-answered by CTS, two data transmissions at entry 0 unacknowledged, the
-third at entry 1 acknowledged): fallback after 2. Its one unprotected
-frame that fell back reports `0x01010003` / `0x00000001`: fallback after
-3, as in the open driver. Word 3 bits
+In wl's trace (5 GHz, 403 statuses) its rate-selected data frames
+(A-MPDUs, protected by RTS) report `0x00000101` / `0x01010001` (one RTS,
+one CTS, one data transmission); those that fell back report
+`0x01010002` / `0x03030001` (three RTS answered by CTS, two data
+transmissions at entry 0 unacknowledged, the third at entry 1
+acknowledged). Word 3 bits
 0–15 are small for frames without acknowledgement (5–6) and larger
 (about 0x90–0x230) for acknowledged ones; meaning todo.
 
@@ -287,3 +288,10 @@ from mac80211's rate control): statuses `0x01010003` … `0x01040003`
 last acknowledged) for 135 of 503 data frames, e.g. 54/12 Mbit/s: 9
 frames, 27 transmissions at 54 and 9 at 12 Mbit/s, all acknowledged.
 All data frames were acknowledged; rate control settled at 12–18 Mbit/s.
+
+RTS/CTS (same day, same fixed index 88, RTS threshold 500 bytes, 100
+pings of 1200 bytes): protected frames report package 2 `0x01010001`
+(49 frames, one RTS and one CTS) and, after fallback, `0x01010003` with
+package 2 `0x04040001` (35 frames: four RTS/CTS exchanges, three data
+transmissions at entry 0, the fourth at entry 1 acknowledged). The
+protection flags work; the fallback threshold stays 3.

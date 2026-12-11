@@ -133,3 +133,21 @@ WPA2 (CCMP) network, `tx=1 txpc=1`: the address read from the SPROM is
 the one wl uses; authentication, association and the 4-way handshake
 completed within 0.05 s, DHCPv4 and DHCPv6 obtained leases, and the
 connection held until the test ended it after about 90 s.
+
+Beacon timing (same day, 5 GHz network, beacon interval 100 TU, DTIM
+period 3): the TSF taken from mac80211's association data was adopted;
+over 588 beacons of the network the beacon timestamp minus the TSF
+register read when the driver handled the beacon stayed between −786
+and −567 µs (the handling delay): the timer runs in step with the
+network.
+
+Longer run with roaming (same day, hardware power control): about
+1000 s associated (5946 beacons, timestamp minus TSF −848 to −560 µs
+throughout), then four roams through wpa_supplicant between the 5 GHz
+and the 2.4 GHz network of one access point, each completed in 0.03 to
+0.26 s with the TSF adopted anew. On 2.4 GHz the offset is a steady
+about −2.1 ms (1 Mbit/s beacons take longer on air before the driver
+sees them); RX header `0x14` then trails the timestamp by about 197 µs
+instead of −20 to 92 µs. Of 5235 data and management frames 5063 were
+acknowledged at the first transmission. Open: mac80211 reports "no basic
+rates" for the 2.4 GHz network.

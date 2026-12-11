@@ -80,6 +80,7 @@ unless control bit 10 is set).
 | `0x06`–`0x0e` | PHY RX status 1–5 | PHY-specific, todo; bytes `0x09`–`0x0b`: signal per receive core in dBm (signed; see "Rate and signal") |
 | `0x10` | RX status 1 | bit 0: frame discarded by wl (bad FCS); bit 2: 2 pad bytes precede the frame |
 | `0x12` | RX status 2 | bit 0: part of an A-MSDU; bits 1–2: its position |
+| `0x14` | receive time | low 16 bits of the TSF timer ([station.md](station.md) "Beacon timing") when the frame was received (measured: a beacon's timestamp minus this field is −20 to 92 µs once the TSF is adopted) |
 | `0x16` | chanspec | channel the frame was received on ([chanspec.md](chanspec.md)) |
 | `0x18`–`0x1b` | — | not written by the hardware; wl stores its own receive timestamp here |
 
