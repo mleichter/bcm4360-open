@@ -577,6 +577,49 @@ static irqreturn_t bcm4360_isr_thread(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+/*
+ * debug: the MAC's 64 16-bit counters at shared memory byte 0xe0; polled
+ * every 500 ms so that they cannot wrap unseen, logged at stop.
+ */
+#define MACSTAT_SHM	0xe0
+
+static void macstat_poll(struct bcm4360_dev *dev, bool init)
+{
+	int i;
+
+	for (i = 0; i < 64; i++) {
+		u16 v = bcm4360_shm_read16(dev, SHM_SHARED, MACSTAT_SHM + 2 * i);
+
+		if (!init)
+			dev->mst.acc[i] += (u16)(v - dev->mst.last[i]);
+		dev->mst.last[i] = v;
+	}
+}
+
+static void macstat_work(struct wiphy *wiphy, struct wiphy_work *w)
+{
+	struct bcm4360_dev *dev = container_of(w, struct bcm4360_dev,
+					       mst.work.work);
+
+	if (!dev->started)
+		return;
+	macstat_poll(dev, false);
+	wiphy_delayed_work_queue(wiphy, &dev->mst.work, HZ / 2);
+}
+
+static void macstat_log(struct bcm4360_dev *dev)
+{
+	char b[512];
+	int i, o = 0;
+
+	for (i = 0; i < 64; i++)
+		if (dev->mst.acc[i])
+			o += scnprintf(b + o, sizeof(b) - o, " %d:%u", i,
+				       dev->mst.acc[i]);
+	dev_info(&dev->pdev->dev, "mac counters (index:delta):%s\n", o ? b : " none");
+	memset(dev->mst.acc, 0, sizeof(dev->mst.acc));
+}
+
 /* --- mac80211 ops --- */
 
 static int bcm4360_op_start(struct ieee80211_hw *hw)
@@ -616,6 +659,10 @@ static int bcm4360_op_start(struct ieee80211_hw *hw)
 	d11_write32(dev, D11_IRQ_MASK, BCM4360_IRQS);
 	bcm4360_mac_enable(dev);
 	dev->started = true;
+	macstat_poll(dev, true);
+	memset(dev->mst.acc, 0, sizeof(dev->mst.acc));
+	wiphy_delayed_work_init(&dev->mst.work, macstat_work);
+	wiphy_delayed_work_queue(hw->wiphy, &dev->mst.work, HZ / 2);
 	return 0;
 }
 
@@ -623,6 +670,11 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 {
 	struct bcm4360_dev *dev = hw_dev(hw);
 
+	wiphy_delayed_work_cancel(hw->wiphy, &dev->mst.work);
+	if (dev->started) {
+		macstat_poll(dev, false);
+		macstat_log(dev);
+	}
 	if (tx) {
 		dev_info(&dev->pdev->dev, "stop: %u tx status since the last channel change\n",
 			 dev->txs_since_cs);
@@ -641,7 +693,7 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 					o += scnprintf(b + o, sizeof(b) - o, " %d:%u",
 						       k, dev->rx_mcs[k]);
 			if (o)
-				dev_info(&dev->pdev->dev, "rx HT by MCS:%s; 40 MHz %u, bad FCS %u\n",
+				dev_info(&dev->pdev->dev, "rx HT by PLCP MCS (A-MPDU subframes after the first count as 0):%s; 40 MHz %u, bad FCS %u\n",
 					 b, dev->rx_ht40, dev->rx_bad);
 			memset(dev->rx_mcs, 0, sizeof(dev->rx_mcs));
 			dev->rx_ht40 = dev->rx_bad = 0;

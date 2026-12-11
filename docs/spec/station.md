@@ -154,3 +154,20 @@ rates, using min rate instead" for the 2.4 GHz network comes from the
 access point: its Supported Rates elements mark no rate as basic (a scan
 with wl shows the same); mac80211 then takes the lowest rate as basic.
 Not a driver issue.
+
+## Counters
+
+The MAC keeps 64 16-bit counters at shared memory bytes `0xe0`–`0x15f`
+(wl copies the block in its periodic statistics update and accumulates
+the differences, so the counters wrap). Meanings established on hardware
+so far (2026-12-11, downloads on 2.4 and 5 GHz):
+
+| Index | Observed meaning |
+|---|---|
+| 25 | frames received without error (equals the number of received HT frames delivered to the driver) |
+| 48 | not a counter (changes by multiples of 65536 between reads) |
+
+Counter 59 ran at about 10 % of counter 25 in every download; it is a
+candidate for frames received with a bad checksum (unconfirmed).
+Counters 21, 23, 33, 36 and 60 grow strongly on a busy 2.4 GHz channel.
+The others are todo.

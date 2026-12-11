@@ -10,6 +10,7 @@
 #include <linux/bcma/bcma_driver_chipcommon.h>
 #include <linux/bcma/bcma_regs.h>
 #include <linux/pci.h>
+#include <net/cfg80211.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
 #include <linux/if_ether.h>
@@ -286,6 +287,11 @@ struct bcm4360_dev {
 	u32 rx_filter;			/* MAC control filter bits (station.md) */
 	unsigned int rx_ft[4];		/* debug: received frames per format (rx.md) */
 	unsigned int rx_mcs[32], rx_ht40, rx_bad;	/* debug: HT frames by MCS, 40 MHz, bad FCS */
+	struct {			/* debug: MAC counters (station.md "Counters") */
+		u16 last[64];
+		u32 acc[64];
+		struct wiphy_delayed_work work;
+	} mst;
 	struct bcm4360_txba {		/* ampdu.md "Transmit", per TID; win 0 = none */
 		u8 win, max, density;
 	} txba[16];			/* IEEE80211_NUM_TIDS */
