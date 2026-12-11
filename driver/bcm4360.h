@@ -274,6 +274,7 @@ struct bcm4360_dev {
 	struct bcm4360_txq txq[BCM4360_TX_RINGS];
 	spinlock_t tx_lock;		/* txq */
 	unsigned int txs_logged;
+	struct { u32 w2, w3; bool acked; unsigned int n; } txs_hist[12];	/* debug */
 	u8 tx_cores;			/* transmit core mask (tx.md control 0) */
 	bool tx_fixed;			/* fixed TX gain, power control off (tx.md) */
 	bool tpc;			/* run the power control setup (txpower.md) */
@@ -373,6 +374,7 @@ void bcm4360_set_bssid(struct bcm4360_dev *dev, const u8 *bssid, const u8 *own);
 void bcm4360_txpwr_setup(struct bcm4360_dev *dev);
 void bcm4360_txpwr_enable(struct bcm4360_dev *dev);
 void bcm4360_txpwr_log(struct bcm4360_dev *dev, const char *what);
+void bcm4360_txs_hist_log(struct bcm4360_dev *dev);
 void bcm4360_mac80211_unregister(struct bcm4360_dev *dev);
 u16 bcm4360_shm_read16(struct bcm4360_dev *dev, u16 routing, u16 off);
 void bcm4360_shm_write16(struct bcm4360_dev *dev, u16 routing, u16 off, u16 val);

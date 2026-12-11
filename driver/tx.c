@@ -247,6 +247,36 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
  * tx.md "TX status": read all pending status entries and complete the
  * frames they name. Returns the number processed. Caller holds tx_lock.
  */
+/* debug: how often each attempt-count pattern (words 2, 3) occurs */
+static void txs_hist_add(struct bcm4360_dev *dev, u32 w2, u32 w3, bool acked)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(dev->txs_hist); i++) {
+		typeof(dev->txs_hist[0]) *h = &dev->txs_hist[i];
+
+		if (h->n && (h->w2 != w2 || h->w3 != w3 || h->acked != acked))
+			continue;
+		h->w2 = w2;
+		h->w3 = w3;
+		h->acked = acked;
+		h->n++;
+		return;
+	}
+}
+
+void bcm4360_txs_hist_log(struct bcm4360_dev *dev)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(dev->txs_hist) && dev->txs_hist[i].n; i++)
+		dev_info(&dev->pdev->dev, "tx status words 2/3 %08x %08x %s: %u\n",
+			 dev->txs_hist[i].w2, dev->txs_hist[i].w3,
+			 dev->txs_hist[i].acked ? "acked" : "not acked",
+			 dev->txs_hist[i].n);
+	memset(dev->txs_hist, 0, sizeof(dev->txs_hist));
+}
+
 int bcm4360_tx_status(struct bcm4360_dev *dev,
 		      void (*done)(struct bcm4360_dev *dev, void *cookie,
 				   const struct bcm4360_txs *s))
@@ -278,6 +308,7 @@ int bcm4360_tx_status(struct bcm4360_dev *dev,
 		s.acked = ((w[0] >> 8) & 0x7f) > 1 || (w[0] & BIT(15));
 		s.attempts = (w[2] & 0xff) + ((w[2] >> 16) & 0xff) +
 			     (w[3] & 0xff) + ((w[3] >> 16) & 0xff);
+		txs_hist_add(dev, w[2], w[3], s.acked);
 
 		fifo = s.frameid & 7;
 		slot = (s.frameid >> 9) & 0x3f;

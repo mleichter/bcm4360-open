@@ -34,7 +34,7 @@ restore() {
   [[ -n ${SUDO_USER:-} ]] && chown "$SUDO_USER" "$LOG"
   echo "network after restore: $(nmcli -t -f STATE g)"
   echo "log: $LOG"
-  grep -E 'bcm4360.*(registered|transmit|associated|tx power|tx:|error|warn|MAC did|dropping)' "$LOG" | cut -d' ' -f4- | head -30
+  grep -E 'bcm4360.*(registered|transmit|associated|tx power|tx status words|tx:|error|warn|MAC did|dropping)' "$LOG" | cut -d' ' -f4- | head -30
 }
 
 OLD=$(wl_if)

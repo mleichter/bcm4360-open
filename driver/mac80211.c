@@ -341,8 +341,10 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 {
 	struct bcm4360_dev *dev = hw_dev(hw);
 
-	if (tx)
+	if (tx) {
 		bcm4360_txpwr_log(dev, "at stop");
+		bcm4360_txs_hist_log(dev);
+	}
 	dev->started = false;
 	WRITE_ONCE(dev->irq_on, false);
 	d11_write32(dev, D11_IRQ_MASK, 0);
