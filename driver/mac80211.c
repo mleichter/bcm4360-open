@@ -442,6 +442,8 @@ static irqreturn_t bcm4360_isr_thread(int irq, void *data)
 {
 	struct bcm4360_dev *dev = data;
 	int n, budget = 8;
+	unsigned int f;
+	bool full;
 	u32 r;
 
 	r = d11_read32(dev, D11_IRQ_REASON) & BCM4360_IRQS;
@@ -457,8 +459,12 @@ static irqreturn_t bcm4360_isr_thread(int irq, void *data)
 	if (r & IRQ_TXSTATUS) {
 		spin_lock_bh(&dev->tx_lock);
 		bcm4360_tx_status(dev, tx_done);
+		full = false;
+		for (f = 0; f < BCM4360_TX_RINGS; f++)
+			full |= bcm4360_tx_full(dev, f);
 		spin_unlock_bh(&dev->tx_lock);
-		ieee80211_wake_queues(dev->hw);
+		if (!full)	/* stopped in op_tx when a ring filled up */
+			ieee80211_wake_queues(dev->hw);
 	}
 	if (READ_ONCE(dev->irq_on))
 		d11_write32(dev, D11_IRQ_MASK, BCM4360_IRQS);
@@ -599,6 +605,14 @@ static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
 	}
 }
 
+/* No A-MPDU yet (plan step 3): decline block-ack sessions both ways. */
+static int bcm4360_op_ampdu_action(struct ieee80211_hw *hw,
+				   struct ieee80211_vif *vif,
+				   struct ieee80211_ampdu_params *params)
+{
+	return -EOPNOTSUPP;
+}
+
 static u64 bcm4360_op_get_tsf(struct ieee80211_hw *hw,
 			      struct ieee80211_vif *vif)
 {
@@ -689,6 +703,7 @@ static const struct ieee80211_ops bcm4360_ops = {
 	.configure_filter	= bcm4360_op_configure_filter,
 	.bss_info_changed	= bcm4360_op_bss_info_changed,
 	.get_tsf		= bcm4360_op_get_tsf,
+	.ampdu_action		= bcm4360_op_ampdu_action,
 	.add_chanctx		= ieee80211_emulate_add_chanctx,
 	.remove_chanctx		= ieee80211_emulate_remove_chanctx,
 	.change_chanctx		= ieee80211_emulate_change_chanctx,
@@ -749,6 +764,9 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev)
 	hw->wiphy->bands[NL80211_BAND_5GHZ] = b5;
 	hw->wiphy->interface_modes = BIT(NL80211_IFTYPE_MONITOR) |
 				     BIT(NL80211_IFTYPE_STATION);
+	/* mac80211 requires one queue per access category for HT; the
+	 * driver stops and wakes them together */
+	hw->queues = IEEE80211_NUM_ACS;
 	hw->max_rates = 2;
 	hw->max_rate_tries = 7;
 	ieee80211_hw_set(hw, REPORTS_TX_ACK_STATUS);

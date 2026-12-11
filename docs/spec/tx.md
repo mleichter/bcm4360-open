@@ -323,3 +323,10 @@ pings of 1200 bytes): protected frames report package 2 `0x01010001`
 package 2 `0x04040001` (35 frames: four RTS/CTS exchanges, three data
 transmissions at entry 0, the fourth at entry 1 acknowledged). The
 protection flags work; the fallback threshold stays 3.
+
+HT (same day, 5 GHz, open driver with HT for MCS 0–7, 20 MHz, one
+transmit core): the access point accepted the station as HT; both
+directions ran at MCS 7 (65 Mbit/s). Of 805 frames sent at HT rates 801
+were acknowledged at the first transmission (`0x00000101`), 4 after one
+retry; 690 received frames had frame format 2 (HT). 100 pings: 0% loss,
+1.3 ms average.
