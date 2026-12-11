@@ -149,5 +149,8 @@ and the 2.4 GHz network of one access point, each completed in 0.03 to
 about −2.1 ms (1 Mbit/s beacons take longer on air before the driver
 sees them); RX header `0x14` then trails the timestamp by about 197 µs
 instead of −20 to 92 µs. Of 5235 data and management frames 5063 were
-acknowledged at the first transmission. Open: mac80211 reports "no basic
-rates" for the 2.4 GHz network.
+acknowledged at the first transmission. mac80211's message "No basic
+rates, using min rate instead" for the 2.4 GHz network comes from the
+access point: its Supported Rates elements mark no rate as basic (a scan
+with wl shows the same); mac80211 then takes the lowest rate as basic.
+Not a driver issue.
