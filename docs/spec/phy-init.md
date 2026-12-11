@@ -174,6 +174,10 @@ Measurement for core *c* (all cores of the chain mask are prepared, only
 Verification (wl, channel 1, core 0): `PHY[0x012]` read `0x09c0`, stored
 `0x270` = `0x9c0` >> 2.
 
+On hardware with the open driver (2026-12-11, four samples): channel 1
+`0x272`/`0x25c`/`0x265` (wl `0x270`/`0x25c`/`0x264`), channel 44
+`0x275`/`0x269`/`0x24f` (wl on 5 GHz `0x27a`/`0x26f`/`0x258`).
+
 ## Open points
 
 - What "carrier search hold" does at register level.

@@ -122,12 +122,12 @@ channel 1's index (see "Start index"). With the per-band start index and 60 prob
 requests per channel: channel 1 index 21, estimated 48 qdBm; channel 44
 (started at 64) index 43, estimated 48 qdBm, two access points answered
 on each channel. Cores 1 and 2 also read back estimates near 48 qdBm
-although only core 0 was selected in PHY TX control 0 (not explained).
+although only core 0 was selected in PHY TX control 0 (not explained). With the
+measured idle TSSI ([phy-init.md](phy-init.md) step 7) instead of the
+reset value: channel 1 index 19 (was 21), channel 44 index 41 (was 43),
+both at the 48 qdBm target.
 
 ## Open points
 
-- Idle TSSI: the open driver measures it ([phy-init.md](phy-init.md) step
-  7) before every power control setup; hardware comparison with wl's
-  values pending.
 - Per-rate power offsets (SPROM *…po* fields) and PHY TX control 1.
 - Antenna gain.
