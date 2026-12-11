@@ -95,8 +95,9 @@ change nothing.
 3. Save *g* = `PHY[0x19e]`. Set bit 1, then bit 0 of `PHY[0x19e]`
    (two read-modify-writes).
 4. Determine *bandwidth changed*; if so, remember the new bandwidth and,
-   unless the init flag is set, program the MAC bandwidth (MAC side: todo).
-   Then wait 2 µs.
+   unless the init flag is set, program the MAC bandwidth: D11 wrapper I/O
+   control bits 6–7 = 1 (20 MHz), 2 (40 MHz) or 3 (80 MHz) (bring-up sets
+   1). Then wait 2 µs.
 
 ### 3. Prepare the PHY
 

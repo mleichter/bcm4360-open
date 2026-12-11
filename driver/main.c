@@ -27,7 +27,7 @@ static int wtrace;
 module_param(wtrace, int, 0444);
 MODULE_PARM_DESC(wtrace, "Debug: log all register writes of the last channel set (1)");
 module_param(stage, int, 0444);
-MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10, 11, 12 or 13");
+MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10, 11, 12, 13 or 14");
 
 static void bcm4360_teardown(struct bcm4360_dev *dev)
 {
@@ -147,6 +147,19 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 		bcm4360_wt_start(dev);
 	err = bcm4360_set_channel(dev, BCM4360_CS_5G_20(36));
 	bcm4360_wt_dump(dev, "set_channel 36");
+	if (err || stage < 14)
+		return err;
+	/* stage 14: back to 2.4 GHz channel 1, then 5 GHz channel 38, 40 MHz */
+	if (wtrace)
+		bcm4360_wt_start(dev);
+	err = bcm4360_set_channel(dev, BCM4360_CS_2G_20(1));
+	bcm4360_wt_dump(dev, "set_channel 1");
+	if (err)
+		return err;
+	if (wtrace)
+		bcm4360_wt_start(dev);
+	err = bcm4360_set_channel(dev, BCM4360_CS_5G_40(38, 1));
+	bcm4360_wt_dump(dev, "set_channel 38/40");
 	return err;
 }
 
@@ -155,8 +168,8 @@ static int bcm4360_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	struct bcm4360_dev *dev;
 	int err;
 
-	if (stage < 0 || stage > 13) {
-		dev_err(&pdev->dev, "stage must be 0-13\n");
+	if (stage < 0 || stage > 14) {
+		dev_err(&pdev->dev, "stage must be 0-14\n");
 		return -EINVAL;
 	}
 

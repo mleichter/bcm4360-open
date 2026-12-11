@@ -310,6 +310,7 @@ void bcm4360_phy_table_write16(struct bcm4360_dev *dev, u16 id, u16 off, u16 val
 /* chanset.c: channel set (chanset.md) */
 #define BCM4360_CS_5G_20(ch)	(0xd000 | (ch))	/* chanspec.md */
 #define BCM4360_CS_2G_20(ch)	(0x1000 | (ch))
+#define BCM4360_CS_5G_40(ch, sb) (0xd800 | (sb) << 8 | (ch))	/* centre ch */
 int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init);
 void bcm4360_interference_on(struct bcm4360_dev *dev);
 int bcm4360_set_channel(struct bcm4360_dev *dev, u16 cs);

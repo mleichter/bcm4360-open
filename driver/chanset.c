@@ -1453,7 +1453,11 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 	phy_set(dev, 0x19e, 0x0001);
 	bw_chg = init || (cs & CS_BW_MASK) != (dev->chanspec & CS_BW_MASK);
 	if (bw_chg) {
-		/* todo: MAC bandwidth programming when !init */
+		/* MAC bandwidth: wrapper I/O control bits 6-7 = 1/2/3 */
+		if (!init)
+			d11_ioctl_mod(dev, 0x00c0,
+				      (cs & CS_BW_MASK) == CS_BW_20 ? 0x0040 :
+				      (cs & CS_BW_MASK) == CS_BW_40 ? 0x0080 : 0x00c0);
 		udelay(2);
 	}
 
