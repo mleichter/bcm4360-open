@@ -48,6 +48,14 @@ static bool rxba = true;
 module_param(rxba, bool, 0644);
 MODULE_PARM_DESC(rxba, "With ht=1: accept receive block-ack sessions (A-MPDU from the peer)");
 
+static bool ht40;
+module_param(ht40, bool, 0444);
+MODULE_PARM_DESC(ht40, "With ht=1: 40 MHz channels (receive and single-stream transmit); test");
+
+static int htrx = 1;
+module_param(htrx, int, 0444);
+MODULE_PARM_DESC(htrx, "With ht=1: HT receive streams advertised (1-3; transmit stays one stream); test");
+
 static bool txba = true;
 module_param(txba, bool, 0644);
 MODULE_PARM_DESC(txba, "With ht=1: start transmit block-ack sessions and send A-MPDUs");
@@ -241,8 +249,11 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	if (ft == 2) {		/* HT-SIG */
 		st->encoding = RX_ENC_HT;
 		st->rate_idx = plcp[0] & 0x7f;
-		if (plcp[0] & 0x80)
+		dev->rx_mcs[st->rate_idx & 31]++;
+		if (plcp[0] & 0x80) {
 			st->bw = RATE_INFO_BW_40;
+			dev->rx_ht40++;
+		}
 		if (plcp[3] & 0x80)
 			st->enc_flags |= RX_ENC_FLAG_SHORT_GI;
 		if (plcp[3] & 0x40)
@@ -262,6 +273,8 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	if ((st1 & BIT(0)) ||
 	    ~crc32_le(~0, f, len - 4) != get_unaligned_le32(f + len - 4))
 		st->flag |= RX_FLAG_FAILED_FCS_CRC;
+	if ((st->flag & RX_FLAG_FAILED_FCS_CRC) && ft == 2)
+		dev->rx_bad++;
 
 	bcn_check(dev, buf, f, len);
 	ieee80211_rx_ni(dev->hw, skb);
@@ -375,9 +388,10 @@ static int chain_rate(struct ieee80211_hw *hw, struct ieee80211_tx_info *info,
 	if (tr->idx < 0 || !tr->count)
 		return -1;
 	if (tr->flags & IEEE80211_TX_RC_MCS)
-		return tr->idx < 8 && !(tr->flags & (IEEE80211_TX_RC_40_MHZ_WIDTH |
-						      IEEE80211_TX_RC_SHORT_GI)) ?
-		       BCM4360_RATE_HT | tr->idx : 0;
+		return tr->idx < 8 && !(tr->flags & IEEE80211_TX_RC_SHORT_GI) ?
+		       BCM4360_RATE_HT | tr->idx |
+		       (tr->flags & IEEE80211_TX_RC_40_MHZ_WIDTH ?
+			BCM4360_RATE_HT40 : 0) : 0;
 	if (tr->flags & IEEE80211_TX_RC_VHT_MCS)
 		return 0;
 	sb = hw->wiphy->bands[info->band];
@@ -618,6 +632,20 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 		dev_info(&dev->pdev->dev, "rx frames CCK/OFDM/HT/VHT: %u/%u/%u/%u\n",
 			 dev->rx_ft[0], dev->rx_ft[1], dev->rx_ft[2], dev->rx_ft[3]);
 		memset(dev->rx_ft, 0, sizeof(dev->rx_ft));
+		{
+			char b[256];
+			int k, o = 0;
+
+			for (k = 0; k < 32; k++)
+				if (dev->rx_mcs[k])
+					o += scnprintf(b + o, sizeof(b) - o, " %d:%u",
+						       k, dev->rx_mcs[k]);
+			if (o)
+				dev_info(&dev->pdev->dev, "rx HT by MCS:%s; 40 MHz %u, bad FCS %u\n",
+					 b, dev->rx_ht40, dev->rx_bad);
+			memset(dev->rx_mcs, 0, sizeof(dev->rx_mcs));
+			dev->rx_ht40 = dev->rx_bad = 0;
+		}
 		rx_debug_log(dev);
 	}
 	dev->started = false;
@@ -927,6 +955,15 @@ int bcm4360_mac80211_register(struct bcm4360_dev *dev)
 			.mcs.rx_mask = { 0xff },
 			.mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED,
 		};
+		int n = clamp(htrx, 1, 3);
+
+		/* test: more receive streams, transmit one (TX_RX_DIFF) */
+		if (n > 1) {
+			memset(hc.mcs.rx_mask, 0xff, n);
+			hc.mcs.tx_params |= IEEE80211_HT_MCS_TX_RX_DIFF;
+		}
+		if (ht40)
+			hc.cap |= IEEE80211_HT_CAP_SUP_WIDTH_20_40;
 
 		b2->ht_cap = hc;
 		b5->ht_cap = hc;

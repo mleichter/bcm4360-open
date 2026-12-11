@@ -285,6 +285,7 @@ struct bcm4360_dev {
 	struct ieee80211_vif *sta_vif;	/* station interface, if any */
 	u32 rx_filter;			/* MAC control filter bits (station.md) */
 	unsigned int rx_ft[4];		/* debug: received frames per format (rx.md) */
+	unsigned int rx_mcs[32], rx_ht40, rx_bad;	/* debug: HT frames by MCS, 40 MHz, bad FCS */
 	struct bcm4360_txba {		/* ampdu.md "Transmit", per TID; win 0 = none */
 		u8 win, max, density;
 	} txba[16];			/* IEEE80211_NUM_TIDS */
@@ -394,6 +395,7 @@ int bcm4360_tx_queue(struct bcm4360_dev *dev, unsigned int fifo, void *cookie,
 		     const struct bcm4360_txba *ba, u8 tid);
 /* rate codes of bcm4360_tx_queue() @rates: legacy rate in 500 kbit/s, or */
 #define BCM4360_RATE_HT		0x80	/* | MCS 0-7: HT, 20 MHz, long GI (tx.md "HT rates") */
+#define BCM4360_RATE_HT40	0x40	/* with BCM4360_RATE_HT: 40 MHz */
 /* bcm4360_tx_queue() @prot: protection rate in 500 kbit/s, 0 for none */
 #define BCM4360_PROT_RATE	0xff
 #define BCM4360_PROT_CTS_SELF	BIT(8)	/* CTS-to-self instead of RTS/CTS */

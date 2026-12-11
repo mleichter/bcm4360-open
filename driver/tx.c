@@ -65,6 +65,8 @@ static const u8 ofdm_rates[] = { 12, 18, 24, 36, 48, 72, 96, 108 };
 static const u8 ofdm_code[] = { 0xb, 0xf, 0xa, 0xe, 0x9, 0xd, 0x8, 0xc };
 /* tx.md "HT rates": MCS 0-7, 20 MHz, long GI, in 500 kbit/s */
 static const u8 ht20_rate[] = { 13, 26, 39, 52, 78, 104, 117, 130 };
+static const u16 ht40_rate[] = { 27, 54, 81, 108, 162, 216, 243, 270 };
+#define TXC0_BW40	(1 << 14)
 
 static int rate_index(const u8 *t, int n, u8 rate)
 {
@@ -83,7 +85,7 @@ static int build_plcp(u8 *p, u8 rate, unsigned int len)
 
 	memset(p, 0, 6);
 	if (rate & BCM4360_RATE_HT) {	/* HT-SIG */
-		p[0] = rate & 7;
+		p[0] = (rate & 7) | (rate & BCM4360_RATE_HT40 ? 0x80 : 0);
 		p[1] = len;
 		p[2] = len >> 8;
 		p[3] = 0x07;
@@ -171,11 +173,15 @@ static int build_rate_entry(struct bcm4360_dev *dev, u8 *r, u8 rate,
 	if (build_plcp(r + TXR_PLCP, rate, len))
 		return -EINVAL;
 	if (rate & BCM4360_RATE_HT) {
-		put_unaligned_le16(TXC0_HT | TXC0_ONE |
+		bool w40 = rate & BCM4360_RATE_HT40;
+
+		/* tx.md "Control 1": sideband >> log2(frame width / 20) */
+		put_unaligned_le16(TXC0_HT | TXC0_ONE | (w40 ? TXC0_BW40 : 0) |
 				   TXC0_CORES(dev->tx_cores ?: 1), r + TXR_CTL0);
-		put_unaligned_le16((dev->chanspec >> 8) & 7, r + TXR_CTL1);
+		put_unaligned_le16(((dev->chanspec >> 8) & 7) >> w40, r + TXR_CTL1);
 		put_unaligned_le16(rate & 7, r + TXR_CTL2);
-		put_unaligned_le16(ht20_rate[rate & 7], r + TXR_RATE);
+		put_unaligned_le16(w40 ? ht40_rate[rate & 7] : ht20_rate[rate & 7],
+				   r + TXR_RATE);
 		put_unaligned_le16(prot_flags(prot), r + TXR_FLAGS);
 		return 0;
 	}
@@ -412,9 +418,11 @@ void bcm4360_txs_hist_log(struct bcm4360_dev *dev)
 
 	for (i = 0; i < ARRAY_SIZE(dev->rate_hist) && dev->rate_hist[i].n; i++)
 		dev_info(&dev->pdev->dev, "tx rates %s%u/%s%u: %u frames, %u + %u transmissions, %u acked\n",
+			 (dev->rate_hist[i].r0 & 0xc0) == 0xc0 ? "MCS40-" :
 			 dev->rate_hist[i].r0 & BCM4360_RATE_HT ? "MCS" : "kbit/s ",
 			 dev->rate_hist[i].r0 & BCM4360_RATE_HT ?
 			 dev->rate_hist[i].r0 & 7 : dev->rate_hist[i].r0 * 500,
+			 (dev->rate_hist[i].r1 & 0xc0) == 0xc0 ? "MCS40-" :
 			 dev->rate_hist[i].r1 & BCM4360_RATE_HT ? "MCS" : "kbit/s ",
 			 dev->rate_hist[i].r1 & BCM4360_RATE_HT ?
 			 dev->rate_hist[i].r1 & 7 : dev->rate_hist[i].r1 * 500,
