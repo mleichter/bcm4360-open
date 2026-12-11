@@ -28,6 +28,14 @@ static int txcore = 1;
 module_param(txcore, int, 0644);
 MODULE_PARM_DESC(txcore, "mask of transmit cores, 1-7 (default 1 = core 0)");
 
+static bool txpc;
+module_param(txpc, bool, 0644);
+MODULE_PARM_DESC(txpc, "hardware TX power control instead of a fixed gain index (applied at interface up)");
+
+static int txpwr = 48;
+module_param(txpwr, int, 0644);
+MODULE_PARM_DESC(txpwr, "TX power control: cap of the per-core target in 0.25 dBm (default 48 = 12 dBm, wl's 2.4 GHz value)");
+
 #define BCM4360_IRQS		(IRQ_DMA | IRQ_TXSTATUS)
 
 #define PCI_INT_MASK		0x94	/* rx.md "Host interrupt routing" */
@@ -156,6 +164,22 @@ static irqreturn_t bcm4360_isr(int irq, void *data)
 
 /* --- transmit (tx.md) --- */
 
+/*
+ * txpower.md "Target": cap of the per-core target from the module
+ * parameter and the channel's regulatory limit, split over the cores.
+ */
+static void tpc_cap_update(struct bcm4360_dev *dev)
+{
+	static const u8 split_q[4] = { 0, 0, 12, 19 };	/* 4 * 10 log10(n) */
+	int n = hweight8(clamp(READ_ONCE(txcore), 1, 7));
+	int cap = clamp(READ_ONCE(txpwr), 4, 80);
+	int reg = dev->hw->conf.power_level;
+
+	if (reg > 0)
+		cap = min(cap, 4 * reg - split_q[n]);
+	dev->tpc_cap = max(cap, 4);
+}
+
 static void tx_done(struct bcm4360_dev *dev, void *cookie,
 		    const struct bcm4360_txs *s)
 {
@@ -269,7 +293,16 @@ static int bcm4360_op_start(struct ieee80211_hw *hw)
 		err = bcm4360_tx_ring_start(dev, BCM4360_TX_FIFO_MGMT);
 	if (err)
 		return err;
-	if (tx) {
+	if (tx && txpc) {
+		dev->tx_fixed = false;
+		dev->tpc = true;
+		tpc_cap_update(dev);
+		bcm4360_txpwr_setup(dev);
+		bcm4360_txpwr_enable(dev);
+		dev_info(&dev->pdev->dev, "transmit enabled, hardware power control, target cap %d qdBm\n",
+			 dev->tpc_cap);
+		bcm4360_txpwr_log(dev, "at start");
+	} else if (tx) {
 		u8 idx = clamp(txidx, 20, 127);
 
 		bcm4360_tx_power_fixed(dev, idx);
@@ -291,6 +324,8 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 {
 	struct bcm4360_dev *dev = hw_dev(hw);
 
+	if (tx)
+		bcm4360_txpwr_log(dev, "at stop");
 	dev->started = false;
 	WRITE_ONCE(dev->irq_on, false);
 	d11_write32(dev, D11_IRQ_MASK, 0);
@@ -347,6 +382,8 @@ static int bcm4360_op_config(struct ieee80211_hw *hw, int radio_idx,
 		return 0;
 	if (dev->started)
 		bcm4360_mac_suspend(dev);
+	if (dev->tpc)
+		tpc_cap_update(dev);
 	err = bcm4360_set_channel(dev, cs);
 	if (err)
 		dev_err(&dev->pdev->dev, "channel %04x: error %d\n", cs, err);

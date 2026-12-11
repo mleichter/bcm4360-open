@@ -195,6 +195,10 @@ struct bcm4360_srom {
 	u16 subband5gver;
 	struct bcm4360_srom_rxgain rx2g[BCM4360_RF_CORES], rx5g[BCM4360_RF_CORES];
 	struct bcm4360_srom_rxgain rx5gm[BCM4360_RF_CORES], rx5gh[BCM4360_RF_CORES];
+	/* txpower.md: per core, range 0 = 2.4 GHz, 1-4 = 5 GHz ranges */
+	u8 maxp[BCM4360_RF_CORES][5];		/* qdBm */
+	s16 pa[BCM4360_RF_CORES][5][3];		/* w0, w1, w2 */
+	u16 pdoff2g40, pdoff40[BCM4360_RF_CORES], pdoff80[BCM4360_RF_CORES];
 };
 
 /* debug write trace (module parameter wtrace), see main.c */
@@ -265,6 +269,10 @@ struct bcm4360_dev {
 	unsigned int txs_logged;
 	u8 tx_cores;			/* transmit core mask (tx.md control 0) */
 	bool tx_fixed;			/* fixed TX gain, power control off (tx.md) */
+	bool tpc;			/* run the power control setup (txpower.md) */
+	int tpc_cap;			/* target limit, qdBm per core */
+	u8 tpc_target[BCM4360_RF_CORES];
+	s8 tpc_saved[BCM4360_RF_CORES];	/* index saved at chanset 5.13, -1 none */
 
 	u8 rc_bw;		/* RC calibration pass 0 (bring-up.md 9d) */
 	u8 rc_cap;		/* RC calibration pass 2 */
@@ -344,6 +352,10 @@ void bcm4360_tx_flush(struct bcm4360_dev *dev,
 		      void (*done)(struct bcm4360_dev *dev, void *cookie,
 				   const struct bcm4360_txs *s));
 void bcm4360_tx_power_fixed(struct bcm4360_dev *dev, u8 idx);
+int bcm4360_freq_range(struct bcm4360_dev *dev);
+void bcm4360_txpwr_setup(struct bcm4360_dev *dev);
+void bcm4360_txpwr_enable(struct bcm4360_dev *dev);
+void bcm4360_txpwr_log(struct bcm4360_dev *dev, const char *what);
 void bcm4360_mac80211_unregister(struct bcm4360_dev *dev);
 u16 bcm4360_shm_read16(struct bcm4360_dev *dev, u16 routing, u16 off);
 void bcm4360_shm_write16(struct bcm4360_dev *dev, u16 routing, u16 off, u16 val);

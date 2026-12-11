@@ -1333,6 +1333,8 @@ static void tx_power_ctrl(struct bcm4360_dev *dev)
 	if ((bcm4360_phy_read(dev, 0x070) & 0xe000) == 0xe000)
 		for (c = 0; c < BCM4360_RF_CORES; c++)
 			saved[c] = (bcm4360_phy_read(dev, phy_core(0x640, c)) >> 8) & 0x7f;
+	for (c = 0; c < BCM4360_RF_CORES; c++)
+		dev->tpc_saved[c] = saved[c] == -128 ? -1 : saved[c];
 	bcm4360_phy_mod(dev, 0x070, 0xe000, 0);
 	bcm4360_phy_write(dev, PHY_BCAST | 0x641, 0x7f00 + tssi_visible(dev));
 	if (dev->tx_fixed)
@@ -1344,10 +1346,16 @@ static void tx_power_ctrl(struct bcm4360_dev *dev)
 			bcm4360_phy_mod(dev, phy_core(0x644, c), 0x007f, saved[c]);
 }
 
+int bcm4360_freq_range(struct bcm4360_dev *dev)
+{
+	return freq_range(dev);
+}
+
 /* tx.md "Transmit power": fixed gain index, hardware power control off */
 void bcm4360_tx_power_fixed(struct bcm4360_dev *dev, u8 idx)
 {
 	dev->tx_fixed = true;
+	dev->tpc = false;
 	memset(dev->tx_idx, idx, sizeof(dev->tx_idx));
 	bcm4360_phy_mod(dev, 0x070, 0xe000, 0);
 	tx_gain_by_index(dev);
@@ -1517,6 +1525,12 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 
 	/* 6. release */
 	crs_release(dev);
+
+	/* txpower.md: power control setup after the channel set */
+	if (dev->tpc) {
+		bcm4360_txpwr_setup(dev);
+		bcm4360_txpwr_enable(dev);
+	}
 
 	dev_info(&dev->pdev->dev,
 		 "chanset %04x (ch %u, radio rev %u): radio[0x8e0/0x723/0x645] %04x/%04x/%04x phy[0x140/0x339/0x550/0x558] %04x/%04x/%04x/%04x\n",

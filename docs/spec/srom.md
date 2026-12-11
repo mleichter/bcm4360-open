@@ -39,6 +39,10 @@ uses the default given.
 | boardflags | `0x042`, `0x043` | 32 bit | see below |
 | ledbh0, ledbh1 | `0x04d` | `0x00ff`, `0xff00` | LED behaviour of GPIO 0, 1 (bit 7 = active low) |
 | ledbh2, ledbh3 | `0x04e` | `0x00ff`, `0xff00` | LED behaviour of GPIO 2, 3 |
+| pdoffset2g40ma0/1/2 | `0x064` | `0x000f`, `0x00f0`, `0x0f00` | 4-bit signed detector offsets, 2.4 GHz 40 MHz ([txpower.md](txpower.md)) |
+| pdoffset2g40mvalid | `0x064` | `0x8000` | |
+| pdoffset40ma0/1/2 | `0x065`–`0x067` | `0xffff` | one word per core, 4 bits per 5 GHz range |
+| pdoffset80ma0/1/2 | `0x068`–`0x06a` | `0xffff` | as above, 80 MHz |
 | boardflags2 | `0x044`, `0x045` | 32 bit | see below |
 | boardflags3 | `0x046`, `0x047` | 32 bit | see below |
 | MAC address | `0x048`–`0x04a` | 3 words | |
@@ -110,13 +114,13 @@ Three paths (RF cores) *p* = 0, 1, 2; path *p* starts at word
 | Name (suffix *p*) | Offset | Mask | Notes |
 |---|---|---|---|
 | maxp2ga | `0x00` | `0x00ff` | max TX power, 2.4 GHz |
-| pa2ga | `0x01`–`0x03` | `0xffff` | PA parameters, 3 words |
+| pa2ga | `0x01`–`0x03` | `0xffff` | PA parameters *w0*, *w1*, *w2* (signed; [txpower.md](txpower.md)) |
 | rxgains5gmelnagaina / trisoa / trelnabypa | `0x04` | `0x0007` / `0x0078` / `0x0080` | 5 GHz mid range |
 | rxgains5ghelnagaina / trisoa / trelnabypa | `0x04` | `0x0700` / `0x7800` / `0x8000` | 5 GHz high range |
 | rxgains2gelnagaina / trisoa / trelnabypa | `0x05` | `0x0007` / `0x0078` / `0x0080` | 2.4 GHz |
 | rxgains5gelnagaina / trisoa / trelnabypa | `0x05` | `0x0700` / `0x7800` / `0x8000` | 5 GHz low range |
 | maxp5ga | `0x06`–`0x07` | 4 bytes, low byte first | one per 5 GHz range |
-| pa5ga | `0x08`–`0x13` | `0xffff` | 12 words (3 per 5 GHz range) |
+| pa5ga | `0x08`–`0x13` | `0xffff` | 12 words (*w0*, *w1*, *w2* per 5 GHz range 1–4) |
 
 The PHY uses the RX gain fields as: *elna* = 2 × elnagain + 6 (only with an
 external LNA), *triso* = 2 × trisoa + 8, *byp* = trelnabypa (see

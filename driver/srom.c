@@ -58,6 +58,7 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 	s->boardflags = w[0x042] | (u32)w[0x043] << 16;
 	s->boardflags2 = w[0x044] | (u32)w[0x045] << 16;
 	s->boardflags3 = w[0x046] | (u32)w[0x047] << 16;
+	s->pdoff2g40 = w[0x064];
 	s->ledbh[0] = w[0x04d] & 0xff;
 	s->ledbh[1] = w[0x04d] >> 8;
 	s->ledbh[2] = w[0x04e] & 0xff;
@@ -77,7 +78,18 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 	s->rxgainerr2g = w[0x0e3];
 	s->subband5gver = w[0x06b];
 	for (p = 0; p < BCM4360_RF_CORES; p++) {
-		int b = SROM_PATH0 + SROM_PATH_LEN * p;
+		int b = SROM_PATH0 + SROM_PATH_LEN * p, r, k;
+
+		s->maxp[p][0] = w[b] & 0xff;
+		for (r = 1; r < 5; r++)
+			s->maxp[p][r] = w[b + 6 + (r - 1) / 2] >> (8 * ((r - 1) & 1));
+		for (k = 0; k < 3; k++) {
+			s->pa[p][0][k] = w[b + 1 + k];
+			for (r = 1; r < 5; r++)
+				s->pa[p][r][k] = w[b + 8 + 3 * (r - 1) + k];
+		}
+		s->pdoff40[p] = w[0x065 + p];
+		s->pdoff80[p] = w[0x068 + p];
 
 		s->rx2g[p].elna = fld(w, b + 5, 0x0007);
 		s->rx2g[p].triso = fld(w, b + 5, 0x0078);
@@ -108,6 +120,17 @@ int bcm4360_srom_read(struct bcm4360_dev *dev)
 		 s->rx2g[0].byp, s->rx2g[1].byp, s->rx2g[2].byp,
 		 !!(s->boardflags & BIT(12)), !!(s->boardflags2 & BIT(12)),
 		 !!(s->boardflags & BIT(1)), s->rxgainerr2g);
+	for (i = 0; i < BCM4360_RF_CORES; i++)
+		dev_info(&dev->pdev->dev,
+			 "sprom power core %d: maxp %u/%u/%u/%u/%u pa2g %d,%d,%d pa5g %d,%d,%d %d,%d,%d %d,%d,%d %d,%d,%d pdoffset40/80 %04x/%04x\n",
+			 i, s->maxp[i][0], s->maxp[i][1], s->maxp[i][2], s->maxp[i][3],
+			 s->maxp[i][4], s->pa[i][0][0], s->pa[i][0][1], s->pa[i][0][2],
+			 s->pa[i][1][0], s->pa[i][1][1], s->pa[i][1][2],
+			 s->pa[i][2][0], s->pa[i][2][1], s->pa[i][2][2],
+			 s->pa[i][3][0], s->pa[i][3][1], s->pa[i][3][2],
+			 s->pa[i][4][0], s->pa[i][4][1], s->pa[i][4][2],
+			 s->pdoff40[i], s->pdoff80[i]);
+	dev_info(&dev->pdev->dev, "sprom pdoffset2g40 %04x\n", s->pdoff2g40);
 	dev_info(&dev->pdev->dev,
 		 "sprom 5g: subband5gver %04x pdgain5g %u (16) epagain5g %u rpcal5gb %04x/%04x/%04x/%04x (1244/-/-/-) extlna5g %u (1) rx5g %u.%u.%u %u.%u.%u %u.%u.%u rx5gm %u.%u.%u %u.%u.%u %u.%u.%u rx5gh %u.%u.%u %u.%u.%u %u.%u.%u (elna.triso.byp per core)\n",
 		 s->subband5gver, s->pdgain5g, s->epagain5g, s->rpcal5g[0], s->rpcal5g[1],
