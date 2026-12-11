@@ -470,6 +470,8 @@ MAC bandwidth bits and the 40 MHz values of this section; the rest are the
 differences listed under "Band init sequence" and table `0x14` entry
 `0x33` word 2 (step 5.3). 80 MHz (step 9, records C15–C20 and the 80 MHz
 columns) is not verified: the reference trace has no 80 MHz channel.
+The 40 MHz filter entries (table 7 `0x14a`/`0x36a` and the following
+cores) follow the RC calibration result and vary by one step between runs.
 
 ## eLNA bypass microcode parameters (step 5.5)
 
@@ -937,7 +939,10 @@ interference mitigation, then steps 4–10.
 
 Verified on hardware (2026-12-11; band change channel 2 → 36, 20 MHz,
 compared write by write with wl's change channel 13 → 36 from the G-mode
-bit on): 2402 of 2483 writes equal. The rest: the host-flag bits wl sets at
+bit on): 2402 of 2483 writes equal. Back to 2.4 GHz (channel 36 → 1,
+compared with wl's change channel 40 → 1): 2384 of 2465 writes equal, with
+the same kinds of differences; wl writes host-flag word 4 first with bit 3
+still set (`0x8089`), then clears it in step 9, as described above. The rest: the host-flag bits wl sets at
 runtime (see above); wl's interrupt-mask save/restore and HT-clock request
 around the sequence (the driver keeps the HT clock forced from bring-up);
 the unchanged OFDM rate-table rewrites of step 7; repeated or byte-wise
