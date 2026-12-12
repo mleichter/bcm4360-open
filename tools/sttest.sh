@@ -10,6 +10,7 @@
 #           if there is none), so that runs are comparable
 #   DL=url  afterwards: download url over the interface for up to 30 s and
 #           print the size and speed (receive throughput)
+#   IPERF=host afterwards: iperf3 15 s down (-R) and 15 s up against host
 #   RTS=n   afterwards: RTS threshold n bytes and 100 pings of 1200 bytes
 #   ROAM=n  afterwards: n roams (wpa_supplicant reassociation) to another
 #           access point of the same network, 20 pings after each; roam k
@@ -133,8 +134,46 @@ pinggw() {	# $1 count, $2 size, $3 label
 }
 
 if [[ $st == connected && -n ${DL:-} ]]; then
-  curl -s --interface "$IF" --max-time 30 -o /dev/null -w '%{size_download} %{speed_download}\n' "$DL" |
-    awk '{printf "download: %.1f MB, %.1f Mbit/s\n", $1/1e6, $2*8/1e6}'
+  rxb=/sys/class/net/$IF/statistics/rx_bytes
+  ( prev=$(<"$rxb"); line=""
+    for i in $(seq 1 31); do sleep 1; cur=$(<"$rxb"); line+=" $(( (cur - prev) * 8 / 1000000 ))"; prev=$cur; done
+    echo "download per second (Mbit/s):$line" ) > "$LOG.persec" &
+  sampler=$!
+  nstat -n >/dev/null 2>&1
+  drop0=$(<"/sys/class/net/$IF/statistics/rx_dropped")
+  curl -s --interface "$IF" --max-time 30 -o /dev/null -w '%{size_download} %{speed_download} %{time_starttransfer}\n' "$DL" |
+    awk '{printf "download: %.1f MB, %.1f Mbit/s (first byte after %.2f s)\n", $1/1e6, $2*8/1e6, $3}'
+  wait "$sampler"; cat "$LOG.persec"; rm -f "$LOG.persec"
+  echo "download rx_dropped: $(( $(<"/sys/class/net/$IF/statistics/rx_dropped") - drop0 ))"
+  nstat 2>/dev/null | grep -E 'TcpRetransSegs|TcpInSegs|TcpOutSegs|TCPOFOQueue|TCPOFODrop|TCPDSACKOldSent|TCPDSACKOfoSent|TCPRcvQDrop|TCPSACKReneging|TCPTimeouts|TCPAbortOn|InCsumErrors|TCPZeroWindowDrop|TCPBacklogDrop|IpInDiscards|IpInHdrErrors' |
+    awk '{printf "download tcp: %s %s\n", $1, $2}'
+  iw dev "$IF" station dump | grep -E 'rx drop misc|rx duplicates|rx packets|tx failed|tx retries' | sed 's/^\s*/download station: /'
+fi
+
+iperfrun() {	# $1 label, $2... extra iperf3 args; prints rate, retransmits, per second
+  iperf3 -c "$IPERF" --bind-dev "$IF" -t 15 -J "${@:2}" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    print(sys.argv[1] + ": no result"); sys.exit()
+if "error" in d:
+    print(sys.argv[1] + ": failed"); sys.exit()
+e = d["end"]
+print("%s: %.1f Mbit/s, sender retransmits %s" % (sys.argv[1],
+      e["sum_received"]["bits_per_second"] / 1e6, e["sum_sent"].get("retransmits", "?")))
+print("%s per second (Mbit/s): %s" % (sys.argv[1],
+      " ".join("%d" % (i["sum"]["bits_per_second"] / 1e6) for i in d["intervals"])))
+' "$1"
+}
+
+# IPERF=host: iperf3 server; the name is used here only, never printed
+if [[ $st == connected && -n ${IPERF:-} ]]; then
+  nstat -n >/dev/null 2>&1
+  iperfrun "iperf down" -R
+  nstat 2>/dev/null | grep -E 'TCPDSACKOldSent|TCPTimeouts|TCPOFOQueue' | awk '{printf "iperf down tcp: %s %s\n", $1, $2}'
+  iperfrun "iperf up"
+  iw dev "$IF" station dump | grep -E 'tx failed|tx retries' | sed 's/^\s*/iperf station: /'
 fi
 
 if [[ $st == connected && -n ${RTS:-} ]]; then

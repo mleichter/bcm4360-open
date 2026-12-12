@@ -398,6 +398,10 @@ void bcm4360_txs_hist_log(struct bcm4360_dev *dev)
 			 dev->agg_hist[0], dev->agg_hist[1], dev->agg_hist[2],
 			 dev->agg_hist[3], dev->agg_hist[4]);
 	memset(dev->agg_hist, 0, sizeof(dev->agg_hist));
+	if (dev->bar_sent)
+		dev_info(&dev->pdev->dev, "tx block-ack requests after lost MPDUs: %u\n",
+			 dev->bar_sent);
+	dev->bar_sent = 0;
 
 	for (b = 0; b < 2; b++) {
 		typeof(dev->txd[0]) *t = &dev->txd[b];
@@ -450,10 +454,19 @@ static void ampdu_status(struct bcm4360_dev *dev, struct bcm4360_txq *q,
 				      const struct bcm4360_txs *s))
 {
 	u64 bm = w[5] | (u64)w[6] << 32;
-	unsigned int n = (w[0] >> 8) & 0x7f, i;
+	unsigned int n = (w[0] >> 8) & 0x7f, i, last_lost;
 
 	if (!n)		/* not sent at all (e.g. suppressed) */
 		n = 1;
+	/*
+	 * ampdu.md "Status": unacknowledged MPDUs are not sent again; a
+	 * block-ack request after the last of them moves the receiver's
+	 * window on (otherwise its reorder buffer waits for them).
+	 */
+	last_lost = n;
+	for (i = 0; i < n; i++)
+		if (i >= 64 || !(bm & BIT_ULL(i)))
+			last_lost = i;
 	dev->agg_hist[n < 2 ? 0 : n < 4 ? 1 : n < 8 ? 2 : n < 16 ? 3 : 4]++;
 	s->ampdu = true;
 	/*
@@ -472,6 +485,7 @@ static void ampdu_status(struct bcm4360_dev *dev, struct bcm4360_txq *q,
 		s->acked = i < 64 && (bm & BIT_ULL(i));
 		s->ampdu_len = i ? 0 : n;
 		s->ampdu_ack = i ? 0 : hweight64(bm & GENMASK_ULL(min(n, 64U) - 1, 0));
+		s->bar = i == last_lost && !s->supr;
 		done(dev, c, s);
 	}
 }
@@ -502,6 +516,8 @@ int bcm4360_tx_status(struct bcm4360_dev *dev,
 		if (!(w[4] & 1))
 			continue;	/* wl drops a status without package 2 */
 
+		s.w0 = w[0];
+		s.w2 = w[2];
 		s.frameid = w[0] >> 16;
 		s.supr = (w[0] >> 4) & 0xf;
 		s.acked = ((w[0] >> 8) & 0x7f) > 1 || (w[0] & BIT(15));
@@ -539,6 +555,7 @@ int bcm4360_tx_status(struct bcm4360_dev *dev,
 		s.attempts = s.count[0] + s.count[1];
 		s.ampdu = false;
 		s.ampdu_len = s.ampdu_ack = 0;
+		s.bar = false;
 		rate_hist_add(dev, q->rate[slot][0], q->rate[slot][1], &s);
 		/* frames complete in order: everything before slot is done too */
 		while (q->rd != q->wr) {

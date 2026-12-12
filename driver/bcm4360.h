@@ -262,6 +262,24 @@ struct bcm4360_txs {		/* decoded TX status (tx.md) */
 	/* ampdu.md "Status": set for each MPDU of an aggregate */
 	bool ampdu;
 	u8 ampdu_len, ampdu_ack;	/* first MPDU only, 0 for the others */
+	bool bar;		/* last unacknowledged MPDU: move the peer's window past it */
+	u32 w0, w2;		/* debug: raw status words */
+};
+
+/* cal.md: software state of the calibration */
+struct bcm4360_cal {
+	u16 start[BCM4360_RF_CORES][5];	/* S: A0 (2 words), A1, A2, A3 */
+	u16 res[BCM4360_RF_CORES][5];	/* R */
+	u16 iq[BCM4360_RF_CORES][2];	/* Q: IQ-only pass */
+	u16 rx[BCM4360_RF_CORES][2];	/* RX IQ a, b */
+	u16 gain[BCM4360_RF_CORES][5];	/* calibration TX gain record r0..r4 */
+	bool ladder[BCM4360_RF_CORES];	/* gain ladder loaded */
+	bool valid;
+	u16 chanspec;			/* of the last valid calibration */
+	bool play_saved;		/* playback gain words saved (tone) */
+	u16 play_gain[BCM4360_RF_CORES];
+	u8 rx_step[BCM4360_RF_CORES];	/* debug: gain search result */
+	unsigned int runs;
 };
 
 struct bcm4360_dev {
@@ -290,14 +308,18 @@ struct bcm4360_dev {
 	struct {			/* debug: MAC counters (station.md "Counters") */
 		u16 last[64];
 		u32 acc[64];
+		u32 ps_acc[64];		/* persec: acc at the last line */
+		unsigned int ps_tick, ps_ft[4], ps_txs, ps_retry;
 		struct wiphy_delayed_work work;
 	} mst;
 	struct bcm4360_txba {		/* ampdu.md "Transmit", per TID; win 0 = none */
 		u8 win, max, density;
 	} txba[16];			/* IEEE80211_NUM_TIDS */
+	unsigned int lost_logged;	/* debug: unacknowledged unicast frames logged */
+	unsigned int bar_sent;		/* debug: block-ack requests asked of mac80211 */
 	unsigned int agg_hist[5];	/* debug: aggregates of 1/2-3/4-7/8-15/16+ MPDUs */
 	struct {			/* debug (rxdbg): aggregation clues */
-		unsigned int ht_data, same_t, bar, ba;
+		unsigned int ht_data, same_t, bar, ba, retry;
 		u16 last_t;
 		struct { u16 st1, st2, p0; unsigned int n; } h[8];
 	} rxd;
@@ -331,6 +353,7 @@ struct bcm4360_dev {
 	u16 chanspec;		/* current channel (chanspec.md) */
 	unsigned int crs_hold;	/* carrier-search hold count (chanset.md) */
 	u8 tx_idx[BCM4360_RF_CORES];	/* TX gain index per core (chanset.md 5.12) */
+	struct bcm4360_cal cal;		/* cal.md */
 	bool aci_hw, aci_w2nb;	/* interference mode (chanset.md) */
 	u16 mhf[2][BCM4360_MHF_WORDS];	/* host flags per band (chanset.md) */
 	bool mhf_5g;		/* band whose host flags are in shared memory */
@@ -342,6 +365,16 @@ struct bcm4360_dev {
 
 void bcm4360_wt_start(struct bcm4360_dev *dev);
 void bcm4360_wt_dump(struct bcm4360_dev *dev, const char *what);
+
+/* cal.c */
+#define BCM4360_CAL_TX		0x1
+#define BCM4360_CAL_RX		0x2
+#define BCM4360_CAL_RX_ZERO	0x4
+#define BCM4360_CAL_DIFF	0x8	/* debug: log changes made by the TX passes */
+#define BCM4360_CAL_TX_UNDO	0x10	/* debug: restore the TX slots afterwards */
+#define BCM4360_CAL_UNDO_LIVE	0x20	/* debug: with 0x10, also the live coefficients */
+#define BCM4360_CAL_UNDO_LO	0x40	/* debug: with 0x10, also the live LO words */
+int bcm4360_calibrate(struct bcm4360_dev *dev, unsigned int parts);
 
 /* srom.c */
 int bcm4360_srom_read(struct bcm4360_dev *dev);

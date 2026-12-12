@@ -68,6 +68,10 @@ static bool itssi = true;
 module_param(itssi, bool, 0644);
 MODULE_PARM_DESC(itssi, "TX power control: measure the idle TSSI per channel set (default on; off = reset value 0x25c)");
 
+static uint cal;
+module_param(cal, uint, 0644);
+MODULE_PARM_DESC(cal, "Calibrate at association (cal.md; 20/40 MHz only): 1 = TX IQ/LO, 2 = RX IQ, 3 = both; debug: +4 clear the RX IQ result again, +8 log what the TX passes changed, +16 restore the TX O/P slots and LO tables afterwards, +32 with 16 also the live TX coefficients, +64 with 16 only the live LO words (default 0 = off)");
+
 #define BCM4360_IRQS		(IRQ_DMA | IRQ_TXSTATUS)
 
 #define PCI_INT_MASK		0x94	/* rx.md "Host interrupt routing" */
@@ -187,6 +191,8 @@ static void rx_debug(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 		dev->rxd.ba++;
 	if (ft != 2 || !ieee80211_is_data(cpu_to_le16(fc)))
 		return;
+	if (fc & IEEE80211_FCTL_RETRY)
+		dev->rxd.retry++;
 	if (dev->rxd.ht_data++ && t == dev->rxd.last_t)
 		dev->rxd.same_t++;
 	dev->rxd.last_t = t;
@@ -209,8 +215,8 @@ static void rx_debug_log(struct bcm4360_dev *dev)
 
 	if (!rxdbg)
 		return;
-	dev_info(&dev->pdev->dev, "rxdbg: HT data %u, same rx time as previous %u, BAR %u, BA %u\n",
-		 dev->rxd.ht_data, dev->rxd.same_t, dev->rxd.bar, dev->rxd.ba);
+	dev_info(&dev->pdev->dev, "rxdbg: HT data %u (retry bit %u), same rx time as previous %u, BAR %u, BA %u\n",
+		 dev->rxd.ht_data, dev->rxd.retry, dev->rxd.same_t, dev->rxd.bar, dev->rxd.ba);
 	for (i = 0; i < ARRAY_SIZE(dev->rxd.h) && dev->rxd.h[i].n; i++)
 		dev_info(&dev->pdev->dev, "rxdbg: phy0 %04x st1 %04x st2 %04x: %u\n",
 			 dev->rxd.h[i].p0, dev->rxd.h[i].st1, dev->rxd.h[i].st2,
@@ -339,17 +345,35 @@ static void tx_done(struct bcm4360_dev *dev, void *cookie,
 		}
 		if (s->acked && !(info->flags & IEEE80211_TX_CTL_NO_ACK))
 			info->flags |= IEEE80211_TX_STAT_ACK;
+		if (!s->acked && !(info->flags & IEEE80211_TX_CTL_NO_ACK) &&
+		    skb->len >= 24 && dev->lost_logged < 20 &&
+		    (ieee80211_is_data(((struct ieee80211_hdr *)skb->data)->frame_control) ||
+		     ieee80211_is_back_req(((struct ieee80211_hdr *)skb->data)->frame_control))) {
+			struct ieee80211_hdr *h = (void *)skb->data;
+
+			dev->lost_logged++;
+			dev_info(&dev->pdev->dev,
+				 "tx lost: fc %04x seq %u tid %d len %u ctl-ampdu %d ampdu %d n %u bar %d supr %u w0 %08x w2 %08x\n",
+				 le16_to_cpu(h->frame_control),
+				 le16_to_cpu(h->seq_ctrl) >> 4,
+				 ieee80211_is_data_qos(h->frame_control) ? ieee80211_get_tid(h) : -1,
+				 skb->len, !!(info->flags & IEEE80211_TX_CTL_AMPDU),
+				 s->ampdu, s->ampdu_len, s->bar, s->supr, s->w0, s->w2);
+		}
 		/*
 		 * ampdu.md "Status": rate control takes the aggregate's
-		 * result from its first MPDU; mac80211 sends block-ack
-		 * requests for the unacknowledged ones.
+		 * result from its first MPDU. For the last unacknowledged
+		 * MPDU mac80211 sends a block-ack request with the sequence
+		 * number after it, which moves the peer's window on.
 		 */
 		if (s->ampdu && s->ampdu_len) {
 			info->flags |= IEEE80211_TX_STAT_AMPDU;
 			info->status.ampdu_len = s->ampdu_len;
 			info->status.ampdu_ack_len = s->ampdu_ack;
-			if (!s->ampdu_ack)
-				info->flags |= IEEE80211_TX_STAT_AMPDU_NO_BACK;
+		}
+		if (s->ampdu && s->bar) {
+			info->flags |= IEEE80211_TX_STAT_AMPDU_NO_BACK;
+			dev->bar_sent++;
 		}
 	}
 	ieee80211_tx_status_irqsafe(dev->hw, skb);
@@ -458,9 +482,19 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 	}
 	fifo = ieee80211_is_data(h->frame_control) ? BCM4360_TX_FIFO_DATA
 						    : BCM4360_TX_FIFO_MGMT;
+	/*
+	 * Control frames go out without waiting for an acknowledgement,
+	 * except a block-ack request with the normal ack policy (802.11
+	 * BAR control bit 0 clear), which the peer acknowledges; mac80211
+	 * sends it again for as long as it sees no acknowledgement.
+	 */
 	ack = !(info->flags & IEEE80211_TX_CTL_NO_ACK) &&
 	      !is_multicast_ether_addr(h->addr1) &&
-	      !ieee80211_is_ctl(h->frame_control);
+	      (!ieee80211_is_ctl(h->frame_control) ||
+	       (ieee80211_is_back_req(h->frame_control) &&
+		skb->len >= sizeof(struct ieee80211_bar) &&
+		!(le16_to_cpu(((struct ieee80211_bar *)h)->control) &
+		  BIT(0))));	/* BAR Ack Policy: 1 = no acknowledgement */
 
 	/*
 	 * Rates: the module parameter if set (one fixed entry), else
@@ -596,6 +630,33 @@ static void macstat_poll(struct bcm4360_dev *dev, bool init)
 	}
 }
 
+static bool persec;
+module_param(persec, bool, 0644);
+MODULE_PARM_DESC(persec, "Debug: log receive/transmit activity once per second while associated");
+
+/* debug (persec): one line per second, deltas since the previous line */
+#define PS_D(cur, prev)	((cur) >= (prev) ? (cur) - (prev) : (cur))	/* counter reset */
+static void persec_log(struct bcm4360_dev *dev)
+{
+	static const u8 idx[] = { 0, 21, 23, 24, 25, 27, 31, 33, 59 };
+	char b[200];
+	int i, o = 0;
+
+	for (i = 0; i < ARRAY_SIZE(idx); i++) {
+		o += scnprintf(b + o, sizeof(b) - o, " %u:%u", idx[i],
+			       PS_D(dev->mst.acc[idx[i]], dev->mst.ps_acc[idx[i]]));
+	}
+	dev_info(&dev->pdev->dev,
+		 "persec: rx ofdm %u ht %u retry %u, tx status %u, mac%s\n",
+		 PS_D(dev->rx_ft[1], dev->mst.ps_ft[1]), PS_D(dev->rx_ft[2], dev->mst.ps_ft[2]),
+		 PS_D(dev->rxd.retry, dev->mst.ps_retry),
+		 PS_D(dev->txs_since_cs, dev->mst.ps_txs), b);
+	memcpy(dev->mst.ps_acc, dev->mst.acc, sizeof(dev->mst.acc));
+	memcpy(dev->mst.ps_ft, dev->rx_ft, sizeof(dev->rx_ft));
+	dev->mst.ps_txs = dev->txs_since_cs;
+	dev->mst.ps_retry = dev->rxd.retry;
+}
+
 static void macstat_work(struct wiphy *wiphy, struct wiphy_work *w)
 {
 	struct bcm4360_dev *dev = container_of(w, struct bcm4360_dev,
@@ -604,6 +665,8 @@ static void macstat_work(struct wiphy *wiphy, struct wiphy_work *w)
 	if (!dev->started)
 		return;
 	macstat_poll(dev, false);
+	if (persec && dev->sta_vif && (++dev->mst.ps_tick & 1))
+		persec_log(dev);
 	wiphy_delayed_work_queue(wiphy, &dev->mst.work, HZ / 2);
 }
 
@@ -618,6 +681,7 @@ static void macstat_log(struct bcm4360_dev *dev)
 				       dev->mst.acc[i]);
 	dev_info(&dev->pdev->dev, "mac counters (index:delta):%s\n", o ? b : " none");
 	memset(dev->mst.acc, 0, sizeof(dev->mst.acc));
+	memset(dev->mst.ps_acc, 0, sizeof(dev->mst.ps_acc));
 }
 
 /* --- mac80211 ops --- */
@@ -771,6 +835,9 @@ static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
 			bcm4360_tsf_adopt(dev, info->sync_tsf, info->beacon_int);
 		if (info->dtim_period)
 			bcm4360_set_dtim(dev, info->dtim_period);
+		/* cal.md: the proprietary driver calibrates while joining */
+		if (READ_ONCE(cal) & (BCM4360_CAL_TX | BCM4360_CAL_RX))
+			bcm4360_calibrate(dev, READ_ONCE(cal));
 		dev->bcn_seen = 0;
 		dev_info(&dev->pdev->dev,
 			 "associated: beacon interval %u TU, DTIM period %u, TSF %s (moved by %lld s)\n",
