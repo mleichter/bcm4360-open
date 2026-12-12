@@ -18,21 +18,21 @@
  *  14  then back to channel 1, then 5 GHz channel 38 at 40 MHz
  *  15  then channel rxch (20 MHz): post receive buffers, enable the MAC in
  *      promiscuous mode for rxms milliseconds and log statistics (rx.md)
- *  16  operational: stages 1-11 plus the settings after the first channel,
+ *  16  operational (default): stages 1-11 plus the settings after the first channel,
  *      then register with mac80211 (monitor mode; transmits injected frames only with tx=1)
  *
- * Nothing is transmitted unless stage 16 is loaded with tx=1.
+ * Only stage 16 transmits, and only with tx=1 (the default).
  */
 #include <linux/module.h>
 
 #include "bcm4360.h"
 
-static int stage;
+static int stage = 16;
 static int wtrace;
 module_param(wtrace, int, 0444);
 MODULE_PARM_DESC(wtrace, "Debug: log all register writes of the last channel set (1)");
 module_param(stage, int, 0444);
-MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 or 16 (mac80211, monitor mode)");
+MODULE_PARM_DESC(stage, "Bring-up stage to reach: 0 (read-only), 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 or 16 (default: operational, mac80211)");
 static unsigned int rxch = 1;
 module_param(rxch, uint, 0444);
 MODULE_PARM_DESC(rxch, "Stage 15: channel to receive on (20 MHz), default 1");

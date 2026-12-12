@@ -42,7 +42,7 @@ trap restore EXIT
 
 rmmod wl || exit 1
 modprobe mac80211 || exit 1
-insmod "$KO" stage=16 tx=1 txidx=127 ${TXARGS:-} || exit 1
+insmod "$KO" stage=16 tx=1 txpc=0 txidx=127 ${TXARGS:-} || exit 1
 PHY=
 for i in $(seq 1 20); do
   PHY=$(ls /sys/bus/pci/drivers/bcm4360/*/ieee80211/ 2>/dev/null | head -1)

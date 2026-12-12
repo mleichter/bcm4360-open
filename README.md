@@ -3,8 +3,13 @@
 An open-source Linux driver for the Broadcom BCM4360 802.11ac WLAN chip
 (PCI ID `14e4:43a0`), as found in the MacBookPro11,1 and other machines.
 
-**Status: research.** Nothing here can drive the hardware yet. Today, the only
-working driver for this chip is Broadcom's proprietary `wl` (broadcom-wl).
+**Status: experimental, but usable in station mode.** On the author's
+MacBookPro11,1 the driver connects to WPA2 networks on 2.4 and 5 GHz, roams
+between access points, and has reached about 160 Mbit/s receive and
+90-100 Mbit/s transmit (5 GHz, HT, 40 MHz). On 2.4 GHz, receive is still
+well below `wl` (about 15 against 50 Mbit/s). Not yet supported: VHT
+(802.11ac rates, 80 MHz), more than one transmit stream, power save, AP
+mode. Broadcom's proprietary `wl` remains the reference.
 
 ## Why
 
@@ -49,12 +54,31 @@ See [docs/spec/firmware.md](docs/spec/firmware.md).
 make -C driver
 ```
 
-The module is a bring-up tool, not a usable driver yet: it cannot connect to
-a network. Its `stage` parameter selects how far it takes the hardware
-(see the comment at the top of `driver/main.c` and
-[docs/spec/bring-up.md](docs/spec/bring-up.md)); `tools/hwtest.sh` swaps it in
-for `wl` for a few seconds and records the kernel log. Never load it while
-`wl` drives the card.
+## Using it
+
+Never load the module while `wl` drives the card. To switch (as root):
+
+```sh
+rmmod wl
+modprobe mac80211
+insmod driver/bcm4360.ko
+```
+
+The interface appears as a normal mac80211 station device; NetworkManager or
+`wpa_supplicant` connect as usual. To go back: `rmmod bcm4360; modprobe wl`.
+
+The defaults are the configuration verified on hardware: HT with 40 MHz
+channels and three receive streams, transmit aggregation with RTS/CTS,
+hardware transmit power control, and calibration at association. `modinfo
+driver/bcm4360.ko` lists all parameters; the ones marked "Debug" are for
+development only.
+
+For development, the `stage` parameter stops the bring-up early (see the
+comment at the top of `driver/main.c` and
+[docs/spec/bring-up.md](docs/spec/bring-up.md)); `tools/hwtest.sh` swaps such
+a stage in for `wl` for a few seconds and records the kernel log, and
+`tools/sttest.sh` runs a full station test (connect, ping, optional download
+and iperf3 test, roaming) and swaps `wl` back.
 
 ## License
 

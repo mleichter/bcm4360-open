@@ -150,7 +150,18 @@ if [[ $st == connected && -n ${DL:-} ]]; then
   iw dev "$IF" station dump | grep -E 'rx drop misc|rx duplicates|rx packets|tx failed|tx retries' | sed 's/^\s*/download station: /'
 fi
 
-iperfrun() {	# $1 label, $2... extra iperf3 args; prints rate, retransmits, per second
+cpustat() { awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8, $5+$6, $8}' /proc/stat; }	# total, idle, softirq
+irqsum() { grep -E 'bcm4360|wl' /proc/interrupts | head -1 | awk '{s=0; for(i=2;i<=NF;i++) if($i~/^[0-9]+$/) s+=$i; print s+0}'; }
+iperfrun() {	# $1 label, $2... extra iperf3 args; prints rate, retransmits, per second, load
+  local c0 c1 i0 i1 d0
+  read -r -a c0 < <(cpustat); i0=$(irqsum); d0=$(<"/sys/class/net/$IF/statistics/rx_dropped")
+  iperf_json "$@"
+  read -r -a c1 < <(cpustat); i1=$(irqsum)
+  awk -v t=$((c1[0]-c0[0])) -v idle=$((c1[1]-c0[1])) -v si=$((c1[2]-c0[2])) -v n="$(nproc)" \
+      -v irq=$(( ${i1:-0} - ${i0:-0} )) -v drop=$(( $(<"/sys/class/net/$IF/statistics/rx_dropped") - d0 )) -v l="$1" \
+      'BEGIN{if (t>0) printf "%s load: busy %.1f%% softirq %.1f%% of %d cpus, %d irqs/s, rx_dropped %d\n", l, 100*(t-idle)/t, 100*si/t, n, irq/15, drop}'
+}
+iperf_json() {
   iperf3 -c "$IPERF" --bind-dev "$IF" -t 15 -J "${@:2}" 2>/dev/null | python3 -c '
 import json, sys
 try:

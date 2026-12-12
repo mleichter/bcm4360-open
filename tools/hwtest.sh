@@ -6,6 +6,8 @@
 # WLAN is offline for a few seconds. Reconnects with NetworkManager.
 set -u
 PARAMS=${1:-}
+[[ " $PARAMS" == *" stage="* ]] || PARAMS="stage=0 $PARAMS"	# the module defaults to stage 16
+PARAMS=${PARAMS% }
 LOGDIR=${2:-.}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 KO=$HERE/driver/bcm4360.ko

@@ -12,9 +12,9 @@
 
 #include "bcm4360.h"
 
-static bool tx;
+static bool tx = true;
 module_param(tx, bool, 0444);
-MODULE_PARM_DESC(tx, "allow transmitting (stage 16; default off: frames are dropped)");
+MODULE_PARM_DESC(tx, "allow transmitting (stage 16; default on; off: frames are dropped, monitor only)");
 
 static int txidx = 127;
 module_param(txidx, int, 0644);
@@ -28,9 +28,9 @@ static int txcore = 1;
 module_param(txcore, int, 0644);
 MODULE_PARM_DESC(txcore, "mask of transmit cores, 1-7 (default 1 = core 0)");
 
-static bool txpc;
+static bool txpc = true;
 module_param(txpc, bool, 0644);
-MODULE_PARM_DESC(txpc, "hardware TX power control instead of a fixed gain index (applied at interface up)");
+MODULE_PARM_DESC(txpc, "hardware TX power control instead of the fixed gain index txidx (default on; applied at interface up)");
 
 static int txent = 2;
 module_param(txent, int, 0644);
@@ -40,21 +40,21 @@ static int txpwr = 48;
 module_param(txpwr, int, 0644);
 MODULE_PARM_DESC(txpwr, "TX power control: cap of the per-core target in 0.25 dBm (default 48 = 12 dBm, wl's 2.4 GHz value)");
 
-static bool ht;
+static bool ht = true;
 module_param(ht, bool, 0444);
-MODULE_PARM_DESC(ht, "Advertise and use HT (MCS 0-7, 20 MHz, one stream); default off until verified");
+MODULE_PARM_DESC(ht, "Advertise and use HT (default on; transmit MCS 0-7 one stream, receive see htrx)");
 
 static bool rxba = true;
 module_param(rxba, bool, 0644);
 MODULE_PARM_DESC(rxba, "With ht=1: accept receive block-ack sessions (A-MPDU from the peer)");
 
-static bool ht40;
+static bool ht40 = true;
 module_param(ht40, bool, 0444);
-MODULE_PARM_DESC(ht40, "With ht=1: 40 MHz channels (receive and single-stream transmit); test");
+MODULE_PARM_DESC(ht40, "With ht=1: 40 MHz channels (receive and single-stream transmit; default on)");
 
-static int htrx = 1;
+static int htrx = 3;
 module_param(htrx, int, 0444);
-MODULE_PARM_DESC(htrx, "With ht=1: HT receive streams advertised (1-3; transmit stays one stream); test");
+MODULE_PARM_DESC(htrx, "With ht=1: HT receive streams advertised (1-3, default 3; transmit stays one stream)");
 
 static bool txba = true;
 module_param(txba, bool, 0644);
@@ -72,9 +72,9 @@ static bool ampdu_rts = true;
 module_param(ampdu_rts, bool, 0644);
 MODULE_PARM_DESC(ampdu_rts, "Protect every HT aggregate with RTS/CTS like wl (ampdu.md; default on)");
 
-static uint cal;
+static uint cal = 3;
 module_param(cal, uint, 0644);
-MODULE_PARM_DESC(cal, "Calibrate at association (cal.md; 20/40 MHz only): 1 = TX IQ/LO, 2 = RX IQ, 3 = both; debug: +4 clear the RX IQ result again, +8 log what the TX passes changed, +16 restore the TX O/P slots and LO tables afterwards, +32 with 16 also the live TX coefficients, +64 with 16 only the live LO words (default 0 = off)");
+MODULE_PARM_DESC(cal, "Calibrate at association (cal.md; 20/40 MHz only): 1 = TX IQ/LO, 2 = RX IQ, 3 = both; debug: +4 clear the RX IQ result again, +8 log what the TX passes changed, +16 restore the TX O/P slots and LO tables afterwards, +32 with 16 also the live TX coefficients, +64 with 16 only the live LO words (default 3; 0 = off)");
 
 #define BCM4360_IRQS		(IRQ_DMA | IRQ_TXSTATUS)
 
