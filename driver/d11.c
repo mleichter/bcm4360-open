@@ -450,6 +450,53 @@ int bcm4360_mac_finish(struct bcm4360_dev *dev)
 }
 
 /*
+ * tx.md "Response rates": entry offsets by PLCP rate code, in the order of
+ * the BCM4360_RR_* bits (1, 2, 5.5, 11, then 6 ... 54 Mbit/s).
+ */
+static const u16 rr_off[12] = {
+	0x220 + 2 * 0xa, 0x220 + 2 * 0x4, 0x220 + 2 * 0x7, 0x220 + 2 * 0xe,
+	0x1e0 + 2 * 0xb, 0x1e0 + 2 * 0xf, 0x1e0 + 2 * 0xa, 0x1e0 + 2 * 0xe,
+	0x1e0 + 2 * 0x9, 0x1e0 + 2 * 0xd, 0x1e0 + 2 * 0x8, 0x1e0 + 2 * 0xc,
+};
+
+/* highest rate of the same modulation in mask not above rate i, or -1 */
+static int rr_pick(int i, u16 mask)
+{
+	int j, lo = i < 4 ? 0 : 4, best = -1;
+
+	for (j = lo; j <= i; j++)
+		if (mask & BIT(j))
+			best = j;
+	return best;
+}
+
+void bcm4360_set_resp_rates(struct bcm4360_dev *dev, bool g5, u16 basic)
+{
+	int i, r;
+
+	if (!dev->resp_blk_ok) {	/* still the initial values */
+		for (i = 0; i < 12; i++)
+			dev->resp_blk[i] = bcm4360_shm_read16(dev, SHM_SHARED,
+							      rr_off[i]);
+		dev->resp_blk_ok = true;
+	}
+	for (i = g5 ? 4 : 0; i < 12; i++) {
+		r = rr_pick(i, basic);
+		if (r < 0)
+			r = rr_pick(i, BCM4360_RR_MANDATORY);
+		bcm4360_shm_write16(dev, SHM_SHARED, rr_off[i], dev->resp_blk[r]);
+	}
+}
+
+/* tx.md "Slot time"; the caller suspends the MAC */
+void bcm4360_set_slot(struct bcm4360_dev *dev, bool g5, bool short_slot)
+{
+	short_slot |= g5;
+	d11_write16(dev, D11_IFS_SLOT, short_slot ? 0x0207 : 0x0212);
+	bcm4360_shm_write16(dev, SHM_SHARED, 0x10, short_slot ? 9 : 20);
+}
+
+/*
  * chanset.md "Band init sequence". full: band change, steps 2-10 (step 1,
  * the G-mode bit, is the caller's); otherwise steps 4-10 after the first
  * channel set at init.
@@ -469,8 +516,8 @@ int bcm4360_mac_band_init(struct bcm4360_dev *dev, bool g5, bool full)
 	bcm4360_shm_write16(dev, SHM_SCRATCH, 3, 15);		/* cwmin */
 	bcm4360_shm_write16(dev, SHM_SCRATCH, 4, 1023);		/* cwmax */
 	/* slot time; 2.4 GHz: long until a BSS asks for short */
-	d11_write16(dev, D11_IFS_SLOT, g5 ? 0x0207 : 0x0212);
-	bcm4360_shm_write16(dev, SHM_SHARED, 0x10, g5 ? 9 : 20);
+	dev->short_slot = false;
+	bcm4360_set_slot(dev, g5, false);
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x52, (phyver >> 8) & 0xf);
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x50, phyver & 0xff);
 	/* Bluetooth coexistence is on (host flags); field 1, or 2 by boardflags2 */
@@ -480,5 +527,7 @@ int bcm4360_mac_band_init(struct bcm4360_dev *dev, bool g5, bool full)
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x94, 0x0200);
 	bcm4360_mhf(dev, 4, 0x0008, g5 ? 0x0008 : 0, BCM4360_MHF_BOTH);
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x64, 0x0480);
+	/* tx.md "Response rates": no network yet, the mandatory rates */
+	bcm4360_set_resp_rates(dev, g5, BCM4360_RR_MANDATORY);
 	return 0;
 }

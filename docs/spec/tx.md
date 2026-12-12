@@ -200,6 +200,51 @@ VHT by the MCS): 6, 12, 18, 24, 36, 48, 54, 54 Mbit/s (VHT MCS 8 and 9:
 the reference rate (the IEEE 802.11 control response rule; wl keeps a
 table per band for this), or 6 Mbit/s if there is none.
 
+## Response rates
+
+The microcode sends acknowledgements, block acknowledgements and CTS
+frames itself. It takes their rate from a map in shared memory: one
+16-bit entry per receivable legacy rate, holding the shared-memory
+address of the rate block it answers with. HT frames are answered by
+way of their reference rate's OFDM entry (MCS mod 8: 6, 12, 18, 24, 36,
+48, 54, 54 Mbit/s, as for the duration).
+
+| Entries | Byte offset of the entry for rate *r* |
+|---|---|
+| OFDM | `0x1e0` + 2 × (the SIGNAL-field rate code of *r*: 6 `0xb`, 9 `0xf`, 12 `0xa`, 18 `0xe`, 24 `0x9`, 36 `0xd`, 48 `0x8`, 54 `0xc`) |
+| CCK | `0x220` + 2 × (*r* in units of 100 kbit/s, low 4 bits: 1 `0xa`, 2 `0x4`, 5.5 `0x7`, 11 `0xe`) |
+
+The initial values (`initvals42.bin`) leave every entry pointing at the
+rate block of its own rate, so without further setup each frame is
+answered at its own rate: a 54 Mbit/s or MCS 7/15/23 frame gets a 54
+Mbit/s block acknowledgement. wl rewrites the entries of the band's
+rates (the four CCK rates on 2.4 GHz only, all eight OFDM rates on both
+bands) whenever the band or the network's rate set changes:
+
+    entry(r) = initial value of entry(response(r))
+
+where *response(r)* is the highest basic rate of the network of the same
+modulation (CCK or OFDM) not above *r*, or, if there is none, the highest
+mandatory rate of that modulation not above *r* (OFDM 6, 12, 24; CCK 1,
+2, 5.5, 11). Before a network is known, the basic rates are the
+mandatory ones.
+
+Seen in the wl trace (2.4 GHz and 5 GHz, before and after joining):
+OFDM 6 and 9 are answered at 6, 12 and 18 at 12, 24 to 54 at 24 Mbit/s;
+each CCK rate at itself. The decompiled routine (`wlc_set_ratetable`)
+looks *response(r)* up in a per-band table indexed by the reference rate
+and falls back to the lowest rate of the rate set when the table holds
+none; the rule above for networks whose basic rates are not the
+mandatory ones is the IEEE 802.11 control response rule, inferred, not
+traced.
+
+## Slot time
+
+5 GHz: always short ([chanset.md](chanset.md) "Band init sequence"). 2.4
+GHz: long (`0x684` = `0x0212`, shared memory byte `0x10` = 20) until the
+network announces short slot time, then short (`0x0207`, 9); wl writes
+both with the MAC suspended, whenever the network's setting changes.
+
 ## EDCA parameters
 
 Per transmit queue *q* (FIFO 0…3 = BK, BE, VI, VO; WMM access category

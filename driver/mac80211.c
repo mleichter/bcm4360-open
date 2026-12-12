@@ -892,6 +892,40 @@ static void bcm4360_op_remove_interface(struct ieee80211_hw *hw,
 	spin_unlock_bh(&dev->tx_lock);
 }
 
+/*
+ * tx.md "Response rates" from the network's basic rates (the mandatory ones
+ * when not associated), "Slot time" from its ERP setting.
+ */
+static void bss_rates_slot(struct bcm4360_dev *dev, struct ieee80211_vif *vif,
+			   struct ieee80211_bss_conf *info)
+{
+	static const u16 rr[12] = { 10, 20, 55, 110, 60, 90, 120, 180, 240,
+				   360, 480, 540 };	/* 100 kbit/s */
+	bool g5 = (dev->chanspec & 0xc000) == 0xc000;
+	struct ieee80211_supported_band *sb =
+		dev->hw->wiphy->bands[g5 ? NL80211_BAND_5GHZ : NL80211_BAND_2GHZ];
+	u16 basic = 0;
+	int i, j;
+
+	if (vif->cfg.assoc && sb)
+		for (i = 0; i < sb->n_bitrates; i++)
+			for (j = 0; j < 12; j++)
+				if ((info->basic_rates & BIT(i)) &&
+				    sb->bitrates[i].bitrate == rr[j])
+					basic |= BIT(j);
+	if (!basic)
+		basic = BCM4360_RR_MANDATORY;
+	if (dev->started)
+		bcm4360_mac_suspend(dev);
+	bcm4360_set_resp_rates(dev, g5, basic);
+	dev->short_slot = vif->cfg.assoc && info->use_short_slot;
+	bcm4360_set_slot(dev, g5, dev->short_slot);
+	if (dev->started)
+		bcm4360_mac_enable(dev);
+	dev_info(&dev->pdev->dev, "response rates: basic %03x, slot %s\n",
+		 basic, dev->short_slot || g5 ? "short" : "long");
+}
+
 static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
 					struct ieee80211_vif *vif,
 					struct ieee80211_bss_conf *info,
@@ -910,6 +944,9 @@ static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
 		if (info->bssid && !is_zero_ether_addr(info->bssid))
 			bcm4360_set_pretbtt(dev, 0x400);
 	}
+	if (changed & (BSS_CHANGED_BASIC_RATES | BSS_CHANGED_ERP_SLOT |
+		       BSS_CHANGED_ASSOC))
+		bss_rates_slot(dev, vif, info);
 	if (!(changed & BSS_CHANGED_ASSOC))
 		return;
 	if (vif->cfg.assoc) {

@@ -123,7 +123,9 @@ The beacon listen interval for power save is shared memory byte `0xb6`
   ([tx.md](tx.md) "TX status").
 - Beacon timing as above, from the timestamp and interval mac80211 hands
   over at association (the beacon or probe response it used).
-- Not yet: power save, short slot and preamble settings, the peer
+- Response rates and slot time follow the network ([tx.md](tx.md)
+  "Response rates", "Slot time").
+- Not yet: power save, preamble settings, the peer
   entry 0.
 
 ## Verification

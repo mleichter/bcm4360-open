@@ -354,6 +354,9 @@ struct bcm4360_dev {
 	u8 rc_bw;		/* RC calibration pass 0 (bring-up.md 9d) */
 	u8 rc_cap;		/* RC calibration pass 2 */
 	u16 chanspec;		/* current channel (chanspec.md) */
+	u16 resp_blk[12];	/* tx.md "Response rates": initial entries */
+	bool resp_blk_ok;
+	bool short_slot;	/* 2.4 GHz: the network announced short slot */
 	unsigned int crs_hold;	/* carrier-search hold count (chanset.md) */
 	u8 tx_idx[BCM4360_RF_CORES];	/* TX gain index per core (chanset.md 5.12) */
 	struct bcm4360_cal cal;		/* cal.md */
@@ -476,6 +479,11 @@ int bcm4360_mac_finish(struct bcm4360_dev *dev);
 void bcm4360_mhf(struct bcm4360_dev *dev, unsigned int word, u16 mask, u16 val,
 		 unsigned int bands);
 int bcm4360_mac_band_init(struct bcm4360_dev *dev, bool g5, bool full);
+void bcm4360_set_resp_rates(struct bcm4360_dev *dev, bool g5, u16 basic);
+void bcm4360_set_slot(struct bcm4360_dev *dev, bool g5, bool short_slot);
+#define BCM4360_RR_CCK(i)	BIT(i)		/* 1, 2, 5.5, 11 Mbit/s */
+#define BCM4360_RR_OFDM(i)	BIT(4 + (i))	/* 6, 9, 12, 18, 24, 36, 48, 54 */
+#define BCM4360_RR_MANDATORY	(0x000f | BIT(4) | BIT(6) | BIT(8))
 
 /* dma.c: phase 8c */
 int bcm4360_dma_init(struct bcm4360_dev *dev);
