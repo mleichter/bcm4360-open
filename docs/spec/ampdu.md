@@ -98,9 +98,34 @@ set when MPDU *i* of the aggregate was acknowledged by the block ack.
 Package 1 word 2 counts per rate entry as for single frames, but in MPDUs:
 byte 0 MPDUs sent, byte 1 MPDUs acknowledged with that entry.
 
-wl does not queue unacknowledged MPDUs again (unless the status reports
-suppression): it frees them and, when the receiver's window would stall,
-sends a block-ack request to move it on.
+Retransmission is done by the microcode, not by the host: it sends the
+MPDUs that the block ack does not list again within the same aggregate
+attempt, at entry 0 and then at entry 1, and reports only the final
+result. The word 2 counts therefore exceed *N* when MPDUs were sent more
+than once (observed: an aggregate of 26 MPDUs with 32 transmissions at
+entry 0 and 64 at entry 1, none acknowledged). An MPDU whose bit is clear
+in the bitmap is lost for good.
+
+wl (D11 rev 40 and later) does not queue unacknowledged MPDUs again: it
+frees them. The only exception is a status that reports suppression (the
+frame was not sent), when the suppression reason allows a retry; then the
+MPDU goes back to the front of its queue and is aggregated again. wl's
+per-TID software retry limits (5, and 2 for rate fallback) belong to its
+older aggregation modes and do not apply here.
+
+After an aggregate with lost MPDUs wl sends a block-ack request whose
+starting sequence number follows the aggregate's last MPDU, when the
+receiver would otherwise wait for the lost ones: the last lost MPDU is
+less than a window (the session's buffer size) behind the next sequence
+number to be sent, or it lies two windows or more after the newest
+acknowledged one. If a request is still pending, a new one is sent only
+when its starting sequence number is newer (modulo 4096). A request
+starting right after the last lost MPDU has the same effect on the
+receiver, since the MPDUs after it were acknowledged.
+
+Losses are kept low by protection, not by retransmission: wl sends every
+aggregate at an HT or VHT rate with RTS/CTS (see "Marking a frame"), so
+that a collision costs only the RTS and not the whole aggregate.
 
 ### Verification (transmit)
 
@@ -113,3 +138,13 @@ frames singly, the queue-to-status delay fell from mostly 10–100 ms
 (max about 120 ms) to under 10 ms for 70 % of the statuses (max 23 ms), and
 the transmit ring no longer overflowed. Throughput rose only slightly
 (26.5 Mbit/s), now limited by reception at one stream, 20 MHz.
+
+2026-12-12, 5 GHz, HT 40 MHz, iperf3 to a server on the LAN, 15 s each
+way. Upload, every HT aggregate protected with RTS/CTS: 98.5 and
+91.0 Mbit/s with 0 and 7 TCP retransmissions, 2 and 10 frames failed
+(without RTS/CTS: 70.4 and 87.8 Mbit/s, 1320 and 13 retransmissions,
+1528 and 235 failed). Download 153–169 Mbit/s either way. The open driver
+takes frames from mac80211 only while its transmit rings have room; before
+that, frames that arrived while a ring was full were dropped (about 250 per
+second during the upload), which cost several thousand TCP retransmissions
+per run.
