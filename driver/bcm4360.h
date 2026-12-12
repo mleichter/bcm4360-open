@@ -329,6 +329,9 @@ struct bcm4360_dev {
 	bool irq_on;
 	struct bcm4360_txq txq[BCM4360_TX_RINGS];
 	spinlock_t tx_lock;		/* txq */
+	spinlock_t sched_lock;		/* mac80211 TXQ scheduling (mac80211.c) */
+	bool txq_blocked;		/* a TXQ waits for ring space */
+	unsigned int txq_waits;		/* debug: how often */
 	unsigned int txs_logged;
 	struct { u32 w2, w3, w4; bool acked; unsigned int n; } txs_hist[12];	/* debug */
 	struct { u8 r0, r1; unsigned int n, tx0, tx1, acked; } rate_hist[32];	/* debug */

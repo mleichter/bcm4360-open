@@ -68,6 +68,10 @@ static bool itssi = true;
 module_param(itssi, bool, 0644);
 MODULE_PARM_DESC(itssi, "TX power control: measure the idle TSSI per channel set (default on; off = reset value 0x25c)");
 
+static bool ampdu_rts = true;
+module_param(ampdu_rts, bool, 0644);
+MODULE_PARM_DESC(ampdu_rts, "Protect every HT aggregate with RTS/CTS like wl (ampdu.md; default on)");
+
 static uint cal;
 module_param(cal, uint, 0644);
 MODULE_PARM_DESC(cal, "Calibrate at association (cal.md; 20/40 MHz only): 1 = TX IQ/LO, 2 = RX IQ, 3 = both; debug: +4 clear the RX IQ result again, +8 log what the TX passes changed, +16 restore the TX O/P slots and LO tables afterwards, +32 with 16 also the live TX coefficients, +64 with 16 only the live LO words (default 0 = off)");
@@ -558,6 +562,18 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 			info->flags &= ~IEEE80211_TX_CTL_AMPDU;
 		}
 	}
+	/*
+	 * ampdu.md "Marking a frame" / "Status": wl protects every
+	 * aggregate at an HT rate with RTS/CTS, so that a collision costs
+	 * the RTS and not the whole aggregate (the microcode cannot
+	 * recover MPDUs a block ack keeps missing).
+	 */
+	if (ba && READ_ONCE(ampdu_rts) &&
+	    (!(prot & BCM4360_PROT_RATE) || (prot & BCM4360_PROT_CTS_SELF))) {
+		struct ieee80211_rate *pr = ieee80211_get_rts_cts_rate(hw, info);
+
+		prot = pr ? pr->bitrate / 5 : g5 ? 12 : 2;
+	}
 	if (ack && (rates[0] & BCM4360_RATE_HT))
 		dur = ht_duration(hw, info->control.vif, info->band, rates[0],
 				  ba ? 28 : 10);
@@ -576,6 +592,74 @@ static void bcm4360_op_tx(struct ieee80211_hw *hw,
 		dev_warn_ratelimited(&dev->pdev->dev, "tx: error %d\n", err);
 		ieee80211_free_txskb(hw, skb);
 	}
+}
+
+/*
+ * mac80211 TXQs: take a frame only while both rings a frame can go to
+ * have a free slot, so that nothing is dropped for lack of room (a
+ * stopped queue does not stop frames mac80211 already hands over); a
+ * TXQ left with frames stays scheduled and tx_resume() goes on with it
+ * when a TX status frees slots.
+ */
+static bool tx_room(struct bcm4360_dev *dev)
+{
+	bool room;
+
+	spin_lock_bh(&dev->tx_lock);
+	room = !bcm4360_tx_full(dev, BCM4360_TX_FIFO_DATA) &&
+	       !bcm4360_tx_full(dev, BCM4360_TX_FIFO_MGMT);
+	spin_unlock_bh(&dev->tx_lock);
+	return room;
+}
+
+static void tx_schedule(struct ieee80211_hw *hw, u8 ac)
+{
+	struct bcm4360_dev *dev = hw_dev(hw);
+	struct ieee80211_txq *txq;
+	struct sk_buff *skb;
+	bool blocked = false;
+
+	spin_lock_bh(&dev->sched_lock);
+	ieee80211_txq_schedule_start(hw, ac);
+	while (!blocked && (txq = ieee80211_next_txq(hw, ac))) {
+		struct ieee80211_tx_control control = { .sta = txq->sta };
+
+		for (;;) {
+			if (!tx_room(dev)) {
+				blocked = true;
+				break;
+			}
+			skb = ieee80211_tx_dequeue(hw, txq);
+			if (!skb)
+				break;
+			bcm4360_op_tx(hw, &control, skb);
+		}
+		ieee80211_return_txq(hw, txq, false);
+	}
+	ieee80211_txq_schedule_end(hw, ac);
+	if (blocked) {
+		WRITE_ONCE(dev->txq_blocked, true);
+		dev->txq_waits++;
+	}
+	spin_unlock_bh(&dev->sched_lock);
+}
+
+static void bcm4360_op_wake_tx_queue(struct ieee80211_hw *hw,
+				     struct ieee80211_txq *txq)
+{
+	tx_schedule(hw, txq->ac);
+}
+
+/* after a TX status: go on with the TXQs that waited for room */
+static void tx_resume(struct bcm4360_dev *dev)
+{
+	u8 ac;
+
+	if (!READ_ONCE(dev->txq_blocked) || !tx_room(dev))
+		return;
+	WRITE_ONCE(dev->txq_blocked, false);
+	for (ac = 0; ac < IEEE80211_NUM_ACS; ac++)
+		tx_schedule(dev->hw, ac);
 }
 
 static irqreturn_t bcm4360_isr_thread(int irq, void *data)
@@ -605,6 +689,7 @@ static irqreturn_t bcm4360_isr_thread(int irq, void *data)
 		spin_unlock_bh(&dev->tx_lock);
 		if (!full)	/* stopped in op_tx when a ring filled up */
 			ieee80211_wake_queues(dev->hw);
+		tx_resume(dev);
 	}
 	if (READ_ONCE(dev->irq_on))
 		d11_write32(dev, D11_IRQ_MASK, BCM4360_IRQS);
@@ -1010,7 +1095,7 @@ static void bcm4360_op_configure_filter(struct ieee80211_hw *hw,
 
 static const struct ieee80211_ops bcm4360_ops = {
 	.tx			= bcm4360_op_tx,
-	.wake_tx_queue		= ieee80211_handle_wake_tx_queue,
+	.wake_tx_queue		= bcm4360_op_wake_tx_queue,
 	.start			= bcm4360_op_start,
 	.stop			= bcm4360_op_stop,
 	.add_interface		= bcm4360_op_add_interface,

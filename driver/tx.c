@@ -402,6 +402,10 @@ void bcm4360_txs_hist_log(struct bcm4360_dev *dev)
 		dev_info(&dev->pdev->dev, "tx block-ack requests after lost MPDUs: %u\n",
 			 dev->bar_sent);
 	dev->bar_sent = 0;
+	if (dev->txq_waits)
+		dev_info(&dev->pdev->dev, "tx: TXQs waited for ring space %u times\n",
+			 dev->txq_waits);
+	dev->txq_waits = 0;
 
 	for (b = 0; b < 2; b++) {
 		typeof(dev->txd[0]) *t = &dev->txd[b];
