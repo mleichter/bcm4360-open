@@ -726,6 +726,11 @@ static void elna_shm(struct bcm4360_dev *dev)
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x182, 0x01f4);
 }
 
+/* debug: fixed CRS minimum power row on 2.4 GHz (0-14, -1: the spec's) */
+static int crs2g = -1;
+module_param(crs2g, int, 0644);
+MODULE_PARM_DESC(crs2g, "Debug: CRS minimum power table row for all cores on 2.4 GHz (0-14; -1 = initial offset)");
+
 static void crs_min_pwr(struct bcm4360_dev *dev)
 {
 	static const u8 tbl[3][15] = {
@@ -746,6 +751,8 @@ static void crs_min_pwr(struct bcm4360_dev *dev)
 
 		if ((u8)k > 14)
 			k = k < 0 ? 0 : 14;
+		if (crs2g >= 0 && crs2g <= 14 && !cs_is_5g(dev->chanspec))
+			k = crs2g;
 		m[c] = tbl[b][k];
 	}
 	d1 = m[1] - m[0];

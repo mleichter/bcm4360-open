@@ -1102,11 +1102,18 @@ static u16 chandef_to_chanspec(struct bcm4360_dev *dev,
 	return band | 0x1000 | ctl;
 }
 
+/* debug: register writes of runtime changes from 5 GHz to this chanspec */
+static int wtcs;
+module_param(wtcs, int, 0444);
+MODULE_PARM_DESC(wtcs, "Debug: log the register writes of the first 3 changes from 5 GHz to this chanspec (e.g. 4102 = 0x1006)");
+static unsigned int wt_done;
+
 static int bcm4360_op_config(struct ieee80211_hw *hw, int radio_idx,
 			     u32 changed)
 {
 	struct bcm4360_dev *dev = hw_dev(hw);
-	u16 cs;
+	u16 cs, from;
+	bool trace;
 	int err;
 
 	if (!(changed & IEEE80211_CONF_CHANGE_CHANNEL))
@@ -1127,9 +1134,20 @@ static int bcm4360_op_config(struct ieee80211_hw *hw, int radio_idx,
 		bcm4360_txpwr_log(dev, "before channel change");
 		dev->txs_since_cs = 0;
 	}
+	from = dev->chanspec;
+	trace = wtcs && cs == wtcs && (from & 0xc000) && wt_done < 3;
+	if (trace)
+		bcm4360_wt_start(dev);
 	err = bcm4360_set_channel(dev, cs);
 	if (err)
 		dev_err(&dev->pdev->dev, "channel %04x: error %d\n", cs, err);
+	if (trace) {
+		char what[40];
+
+		snprintf(what, sizeof(what), "runtime %04x -> %04x #%u",
+			 from, cs, ++wt_done);
+		bcm4360_wt_dump(dev, what);
+	}
 	if (dev->started)
 		bcm4360_mac_enable(dev);
 	return err;
