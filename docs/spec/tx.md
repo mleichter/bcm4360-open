@@ -245,6 +245,22 @@ GHz: long (`0x684` = `0x0212`, shared memory byte `0x10` = 20) until the
 network announces short slot time, then short (`0x0207`, 9); wl writes
 both with the MAC suspended, whenever the network's setting changes.
 
+## Transmit cores
+
+The microcode takes the RF cores a frame is sent on from five 16-bit
+shared-memory words at bytes `0x5d4`, `0x5d6`, `0x5d8`, `0x5da`, `0x5dc`:
+one per rate group, CCK, OFDM, HT/VHT one stream, two streams, three
+streams. Bits 0–3 are the core mask; on the AC-PHY wl leaves the upper
+byte 0 (it fills it only for the older HT-PHY).
+
+The initial values (`initvals42.bin`) are `0x0001`, `0x0207`, `0x0207`,
+`0x0307`, `0x0007`: CCK on core 0 only, the other groups with upper bytes
+that wl never uses on this PHY. wl rewrites all five at every channel set
+(and when its transmit-core settings change); on this board with three
+transmit chains it writes `0x0007` for every group on both bands (trace,
+2.4 and 5 GHz). On boards with subsystem vendor Apple (`0x106b`) and chip
+4360 it also writes `0x5de`, observed `0x0000`.
+
 ## EDCA parameters
 
 Per transmit queue *q* (FIFO 0…3 = BK, BE, VI, VO; WMM access category

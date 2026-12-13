@@ -488,6 +488,17 @@ void bcm4360_set_resp_rates(struct bcm4360_dev *dev, bool g5, u16 basic)
 	}
 }
 
+/* tx.md "Transmit cores": all three cores for every rate group */
+void bcm4360_set_txcores(struct bcm4360_dev *dev)
+{
+	int i;
+
+	for (i = 0; i < 5; i++)
+		bcm4360_shm_write16(dev, SHM_SHARED, 0x5d4 + 2 * i, 0x0007);
+	if (dev->pdev->subsystem_vendor == 0x106b)
+		bcm4360_shm_write16(dev, SHM_SHARED, 0x5de, 0);
+}
+
 /* tx.md "Slot time"; the caller suspends the MAC */
 void bcm4360_set_slot(struct bcm4360_dev *dev, bool g5, bool short_slot)
 {
@@ -527,6 +538,7 @@ int bcm4360_mac_band_init(struct bcm4360_dev *dev, bool g5, bool full)
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x94, 0x0200);
 	bcm4360_mhf(dev, 4, 0x0008, g5 ? 0x0008 : 0, BCM4360_MHF_BOTH);
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x64, 0x0480);
+	bcm4360_set_txcores(dev);
 	/* tx.md "Response rates": no network yet, the mandatory rates */
 	bcm4360_set_resp_rates(dev, g5, BCM4360_RR_MANDATORY);
 	return 0;

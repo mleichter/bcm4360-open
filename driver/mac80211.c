@@ -698,9 +698,18 @@ static irqreturn_t bcm4360_isr_thread(int irq, void *data)
 	r = d11_read32(dev, D11_IRQ_REASON) & BCM4360_IRQS;
 	d11_write32(dev, D11_IRQ_REASON, r);
 	if (r & IRQ_DMA) {
-		d11_write32(dev, D11_FIFO0_INTSTAT, FIFO_INT_RX);
+		u32 fs = d11_read32(dev, D11_FIFO0_INTSTAT);
+		unsigned int b;
+
+		/* debug: every status bit besides "received" (rx.md) */
+		for (b = 0; b < 32; b++)
+			if ((fs & ~FIFO_INT_RX) & BIT(b))
+				dev->fifo_bits[b]++;
+		d11_write32(dev, D11_FIFO0_INTSTAT, fs & ~FIFO_INT_RX ? fs : FIFO_INT_RX);
 		do {
 			n = bcm4360_rx_poll(dev, rx_deliver, NULL);
+			if (n > dev->rx_batch_max)
+				dev->rx_batch_max = n;
 		} while (n > 0 && --budget);
 		if (n < 0)
 			dev_err_ratelimited(&dev->pdev->dev, "rx: ring position out of range\n");
@@ -784,6 +793,16 @@ static void macstat_log(struct bcm4360_dev *dev)
 {
 	char b[512];
 	int i, o = 0;
+
+	for (i = 0; i < 32; i++)
+		if (dev->fifo_bits[i])
+			o += scnprintf(b + o, sizeof(b) - o, " bit%d:%u", i,
+				       dev->fifo_bits[i]);
+	dev_info(&dev->pdev->dev, "rx fifo status bits besides received:%s; largest batch %u of %u slots\n",
+		 o ? b : " none", dev->rx_batch_max, BCM4360_RX_BUFS);
+	memset(dev->fifo_bits, 0, sizeof(dev->fifo_bits));
+	dev->rx_batch_max = 0;
+	o = 0;
 
 	for (i = 0; i < 64; i++)
 		if (dev->mst.acc[i])

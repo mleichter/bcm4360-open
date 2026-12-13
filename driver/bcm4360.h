@@ -325,6 +325,8 @@ struct bcm4360_dev {
 		u16 last_t;
 		struct { u16 st1, st2, p0; unsigned int n; } h[8];
 	} rxd;
+	unsigned int fifo_bits[32];	/* debug: FIFO 0 status bits seen */
+	int rx_batch_max;		/* debug: most frames in one poll */
 	unsigned int bcn_seen;		/* debug: own network's beacons since association */
 	s64 bcn_dmin, bcn_dmax;		/* debug: beacon timestamp - TSF register, µs */
 	bool started;			/* mac80211 start() .. stop() */
@@ -483,6 +485,7 @@ void bcm4360_mhf(struct bcm4360_dev *dev, unsigned int word, u16 mask, u16 val,
 int bcm4360_mac_band_init(struct bcm4360_dev *dev, bool g5, bool full);
 void bcm4360_set_resp_rates(struct bcm4360_dev *dev, bool g5, u16 basic);
 void bcm4360_set_slot(struct bcm4360_dev *dev, bool g5, bool short_slot);
+void bcm4360_set_txcores(struct bcm4360_dev *dev);
 #define BCM4360_RR_CCK(i)	BIT(i)		/* 1, 2, 5.5, 11 Mbit/s */
 #define BCM4360_RR_OFDM(i)	BIT(4 + (i))	/* 6, 9, 12, 18, 24, 36, 48, 54 */
 #define BCM4360_RR_MANDATORY	(0x000f | BIT(4) | BIT(6) | BIT(8))

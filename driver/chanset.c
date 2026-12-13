@@ -1633,5 +1633,6 @@ int bcm4360_set_channel(struct bcm4360_dev *dev, u16 cs)
 			return err;
 	}
 	bcm4360_shm_write16(dev, SHM_SHARED, 0x0a0, cs);
+	bcm4360_set_txcores(dev);
 	return bcm4360_chanset(dev, cs, false);
 }
