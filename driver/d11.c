@@ -488,13 +488,23 @@ void bcm4360_set_resp_rates(struct bcm4360_dev *dev, bool g5, u16 basic)
 	}
 }
 
-/* tx.md "Transmit cores": all three cores for every rate group */
+/*
+ * tx.md "Transmit cores". wl writes 7 (all cores) for every group; with
+ * data frames on core 0 only and power control for one core, that breaks
+ * transmission here (2026-12-13), so the initial values stay by default.
+ */
+static int txcshm = -1;
+module_param(txcshm, int, 0644);
+MODULE_PARM_DESC(txcshm, "Debug: core mask (1-7) written for every rate group of the microcode's transmit-core table; -1 = keep the initial values");
+
 void bcm4360_set_txcores(struct bcm4360_dev *dev)
 {
-	int i;
+	int i, m = READ_ONCE(txcshm);
 
+	if (m < 1 || m > 7)
+		return;
 	for (i = 0; i < 5; i++)
-		bcm4360_shm_write16(dev, SHM_SHARED, 0x5d4 + 2 * i, 0x0007);
+		bcm4360_shm_write16(dev, SHM_SHARED, 0x5d4 + 2 * i, m);
 	if (dev->pdev->subsystem_vendor == 0x106b)
 		bcm4360_shm_write16(dev, SHM_SHARED, 0x5de, 0);
 }

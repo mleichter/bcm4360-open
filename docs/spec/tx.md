@@ -261,6 +261,14 @@ transmit chains it writes `0x0007` for every group on both bands (trace,
 2.4 and 5 GHz). On boards with subsystem vendor Apple (`0x106b`) and chip
 4360 it also writes `0x5de`, observed `0x0000`.
 
+The open driver keeps the initial values for now. It sends its own data
+frames on core 0 only with transmit power controlled for that core;
+writing `0x0007` for every group (so that the frames the microcode
+builds itself, such as RTS, acknowledgements and block acknowledgements,
+go out on all three cores) cut the upload on both bands from about 100
+to 17 Mbit/s on hardware (2026-12-13). The table becomes usable together
+with transmission on all cores.
+
 ## EDCA parameters
 
 Per transmit queue *q* (FIFO 0…3 = BK, BE, VI, VO; WMM access category
