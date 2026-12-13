@@ -197,6 +197,29 @@ static void rx_debug(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 		return;
 	if (fc & IEEE80211_FCTL_RETRY)
 		dev->rxd.retry++;
+	/*
+	 * retried MPDU already received = the peer missed our (block) ack;
+	 * not received = we missed the first transmission
+	 */
+	if (ieee80211_is_data_qos(cpu_to_le16(fc)) &&
+	    len >= (ieee80211_has_a4(cpu_to_le16(fc)) ? 32 : 26)) {
+		unsigned int hl = ieee80211_has_a4(cpu_to_le16(fc)) ? 30 : 24;
+		u16 sn = get_unaligned_le16(f + 22) >> 4;
+		u8 tid = f[hl] & 7;
+		unsigned long *seen = dev->rxd.seen[tid];
+		bool had = test_bit(sn, seen);
+
+		if (fc & IEEE80211_FCTL_RETRY) {
+			if (had)
+				dev->rxd.retry_dup++;
+			else
+				dev->rxd.retry_new++;
+		} else if (had) {
+			dev->rxd.dup_noretry++;
+		}
+		set_bit(sn, seen);
+		clear_bit((sn + 2048) & 4095, seen);	/* forget the far half */
+	}
 	if (dev->rxd.ht_data++ && t == dev->rxd.last_t)
 		dev->rxd.same_t++;
 	dev->rxd.last_t = t;
@@ -221,6 +244,8 @@ static void rx_debug_log(struct bcm4360_dev *dev)
 		return;
 	dev_info(&dev->pdev->dev, "rxdbg: HT data %u (retry bit %u), same rx time as previous %u, BAR %u, BA %u\n",
 		 dev->rxd.ht_data, dev->rxd.retry, dev->rxd.same_t, dev->rxd.bar, dev->rxd.ba);
+	dev_info(&dev->pdev->dev, "rxdbg: retried MPDUs already received %u (peer missed our ack), new %u (we missed the first); repeats without retry bit %u\n",
+		 dev->rxd.retry_dup, dev->rxd.retry_new, dev->rxd.dup_noretry);
 	for (i = 0; i < ARRAY_SIZE(dev->rxd.h) && dev->rxd.h[i].n; i++)
 		dev_info(&dev->pdev->dev, "rxdbg: phy0 %04x st1 %04x st2 %04x: %u\n",
 			 dev->rxd.h[i].p0, dev->rxd.h[i].st1, dev->rxd.h[i].st2,

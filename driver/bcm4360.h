@@ -320,6 +320,8 @@ struct bcm4360_dev {
 	unsigned int agg_hist[5];	/* debug: aggregates of 1/2-3/4-7/8-15/16+ MPDUs */
 	struct {			/* debug (rxdbg): aggregation clues */
 		unsigned int ht_data, same_t, bar, ba, retry;
+		unsigned int retry_dup, retry_new, dup_noretry;
+		unsigned long seen[8][BITS_TO_LONGS(4096)];	/* per TID, by sequence number */
 		u16 last_t;
 		struct { u16 st1, st2, p0; unsigned int n; } h[8];
 	} rxd;
