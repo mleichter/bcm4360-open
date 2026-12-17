@@ -180,6 +180,36 @@ static void bcn_check(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 			 n, d, (s16)((u16)ts - get_unaligned_le16(buf + 0x14)));
 }
 
+/*
+ * debug: read back every PHY (0x000-0xfff) and radio (0x000-0x8ff) register
+ * at stop, 16 per line, to compare with wl's state rebuilt from a trace
+ */
+static bool regdump;
+module_param(regdump, bool, 0644);
+MODULE_PARM_DESC(regdump, "Debug: log all PHY and radio register values at stop");
+
+static void reg_dump(struct bcm4360_dev *dev)
+{
+	static const struct { const char *name; u16 n; bool radio; } sp[] = {
+		{ "phy", 0x1000, false }, { "radio", 0x900, true },
+	};
+	char b[16 * 5 + 1];
+	int s, a, k;
+
+	for (s = 0; s < ARRAY_SIZE(sp); s++) {
+		for (a = 0; a < sp[s].n; a += 16) {
+			for (k = 0; k < 16; k++)
+				snprintf(b + 5 * k, 6, " %04x",
+					 sp[s].radio ? bcm4360_radio_read(dev, a + k) :
+						       bcm4360_phy_read(dev, a + k));
+			dev_info(&dev->pdev->dev, "regdump %s %03x:%s\n",
+				 sp[s].name, a, b);
+			if ((a / 16) % 16 == 15)
+				msleep(20);	/* journald drops bursts (wt_dump) */
+		}
+	}
+}
+
 /* debug (rxdbg): clues whether the peer sends A-MPDUs (ampdu.md) */
 static void rx_debug(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 		     unsigned int len, int ft, const u8 *plcp, bool head)
@@ -956,6 +986,8 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 			dev->rx_ht40 = dev->rx_bad = 0;
 		}
 		rx_debug_log(dev);
+		if (READ_ONCE(regdump))
+			reg_dump(dev);
 	}
 	dev->started = false;
 	WRITE_ONCE(dev->irq_on, false);
