@@ -140,6 +140,7 @@ static int bcm4360_bring_up(struct bcm4360_dev *dev)
 	bcm4360_wt_dump(dev, "chanset 1 init");
 	if (err || stage < 12)
 		return err;
+	bcm4360_phy_post_tune(dev);
 	/* wl's default interference mitigation, set after the first channel */
 	bcm4360_interference_on(dev);
 	/* chanset.md "Band init sequence", steps 4-10 at init */

@@ -514,6 +514,7 @@ void bcm4360_radio_down(struct bcm4360_dev *dev);
 struct firmware;
 struct acpt_rec;
 int bcm4360_phy_init_early(struct bcm4360_dev *dev);
+void bcm4360_phy_post_tune(struct bcm4360_dev *dev);
 int bcm4360_acpt_index(const struct firmware *fw, const struct acpt_rec **recs,
 		       u32 max, u32 *n);
 void bcm4360_phy_table_write_rec(struct bcm4360_dev *dev, const struct acpt_rec *r);

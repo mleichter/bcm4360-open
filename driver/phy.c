@@ -271,3 +271,34 @@ int bcm4360_phy_init_early(struct bcm4360_dev *dev)
 		 bcm4360_phy_read(dev, 0x845), bcm4360_phy_read(dev, 0xa45));
 	return 0;
 }
+
+static bool posttune = true;
+module_param(posttune, bool, 0444);
+MODULE_PARM_DESC(posttune, "Debug: post-tune defaults after the first channel set (phy-init.md step 6, default on)");
+
+/* phy-init.md step 6: post-tune defaults, after the first channel set */
+void bcm4360_phy_post_tune(struct bcm4360_dev *dev)
+{
+	static const u16 ra[] = { 0x33a, 0x33b, 0x33e, 0x33f, 0x342, 0x343, 0x346, 0x347 };
+	static const u16 rb[] = { 0x33c, 0x33d, 0x340, 0x341, 0x344, 0x345, 0x348, 0x349 };
+	u8 rev = d11_read16(dev, D11_PHY_VERSION) & 0xff;
+	u16 a = rev < 2 ? 0x043f : 0x0415;
+	u16 b = rev < 2 ? 0x03c0 : 0x0395;
+	int i;
+
+	if (!posttune)
+		return;
+	for (i = 0; i < ARRAY_SIZE(ra); i++)
+		bcm4360_phy_write(dev, ra[i], a);
+	for (i = 0; i < ARRAY_SIZE(rb); i++)
+		bcm4360_phy_write(dev, rb[i], b);
+	if (rev < 2) {
+		bcm4360_phy_write(dev, 0x16e, 0x0013);
+		bcm4360_phy_write(dev, 0x16f, 0x07d0);
+		bcm4360_phy_write(dev, 0x170, 0x07d0);
+	}
+	dev_info(&dev->pdev->dev, "post-tune defaults: phy[0x33a/0x33c/0x16e/0x16f/0x170] %04x/%04x/%04x/%04x/%04x\n",
+		 bcm4360_phy_read(dev, 0x33a), bcm4360_phy_read(dev, 0x33c),
+		 bcm4360_phy_read(dev, 0x16e), bcm4360_phy_read(dev, 0x16f),
+		 bcm4360_phy_read(dev, 0x170));
+}
