@@ -1157,6 +1157,16 @@ static int thr_level(const int *t, int n, int v)
 	return -1;
 }
 
+/*
+ * Debug: the low clip detector level is written into one of three fields of
+ * radio 0x045 (bit 7, bits 8-9 or bit 6) and the others keep their values,
+ * so bit 6 set on a 5 GHz channel (level 6) survives on 2.4 GHz after a scan.
+ * clipfix=1 clears it for levels 0-5 (wl's state on 2.4 GHz in the trace).
+ */
+static bool clipfix;
+module_param(clipfix, bool, 0644);
+MODULE_PARM_DESC(clipfix, "Debug: clear radio 0x045 bit 6 for low clip levels 0-5");
+
 static void clip_lo(struct bcm4360_dev *dev, const struct gain_stages *st,
 		    int c, int lo, bool h)
 {
@@ -1186,6 +1196,8 @@ static void clip_lo(struct bcm4360_dev *dev, const struct gain_stages *st,
 		j = thr_level(t, 7, v);
 	}
 	bcm4360_phy_mod(dev, phy_core(0x6ee, c), 0x0003, det[j]);
+	if (READ_ONCE(clipfix) && j < 6)	/* level 6/7 bit left from 5 GHz */
+		bcm4360_radio_mod(dev, reg, 0x0040, 0);
 	if (j < 2)
 		bcm4360_radio_mod(dev, reg, 0x0080, val[j] << 7);
 	else if (j < 6)

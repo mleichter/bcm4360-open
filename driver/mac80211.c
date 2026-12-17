@@ -182,11 +182,11 @@ static void bcn_check(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 
 /*
  * debug: read back every PHY (0x000-0xfff) and radio (0x000-0x8ff) register
- * at stop, 16 per line, to compare with wl's state rebuilt from a trace
+ * at disassociation, 16 per line, to compare with wl's state rebuilt from a trace
  */
 static bool regdump;
 module_param(regdump, bool, 0644);
-MODULE_PARM_DESC(regdump, "Debug: log all PHY and radio register values at stop");
+MODULE_PARM_DESC(regdump, "Debug: log all PHY and radio register values at disassociation (still on the BSS channel)");
 
 static void reg_dump(struct bcm4360_dev *dev)
 {
@@ -986,8 +986,6 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 			dev->rx_ht40 = dev->rx_bad = 0;
 		}
 		rx_debug_log(dev);
-		if (READ_ONCE(regdump))
-			reg_dump(dev);
 	}
 	dev->started = false;
 	WRITE_ONCE(dev->irq_on, false);
@@ -1110,6 +1108,9 @@ static void bcm4360_op_bss_info_changed(struct ieee80211_hw *hw,
 		dev_info(&dev->pdev->dev,
 			 "disassociated; %u own beacons, timestamp - TSF %lld..%lld us\n",
 			 dev->bcn_seen, dev->bcn_dmin, dev->bcn_dmax);
+		/* still on the BSS channel: mac80211 changes it afterwards */
+		if (READ_ONCE(regdump))
+			reg_dump(dev);
 	}
 }
 
