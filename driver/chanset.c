@@ -731,6 +731,60 @@ static int crs2g = -1;
 module_param(crs2g, int, 0644);
 MODULE_PARM_DESC(crs2g, "Debug: CRS minimum power table row for all cores on 2.4 GHz (0-14; -1 = initial offset)");
 
+/*
+ * debug: PHY register writes after every channel set, to try wl's runtime
+ * values (desense, CRS) without a rebuild: "reg[&mask]=val,..." in hex,
+ * e.g. "299&ff=02,3c1=60"; 2.4 GHz only unless prefixed "5:" or "a:" (all)
+ */
+static char *physet = "";
+module_param(physet, charp, 0644);
+MODULE_PARM_DESC(physet, "Debug: PHY writes after each channel set, \"[5:|a:]reg[&mask]=val,...\" (hex; default band 2.4 GHz)");
+
+static void physet_apply(struct bcm4360_dev *dev)
+{
+	const char *p;
+	bool g5 = cs_is_5g(dev->chanspec);
+
+	kernel_param_lock(THIS_MODULE);	/* the string may be replaced via sysfs */
+	p = physet;
+
+	while (p && *p) {
+		char tok[40], *t = tok, *eq, *am;
+		size_t n = strcspn(p, ",");
+		bool want = !g5;
+		u32 reg, mask = 0xffff, val;
+
+		if (n && n < sizeof(tok)) {
+			memcpy(tok, p, n);
+			tok[n] = 0;
+			if (t[0] && t[1] == ':') {
+				want = t[0] == 'a' || (t[0] == '5' && g5);
+				t += 2;
+			}
+			eq = strchr(t, '=');
+			if (eq) {
+				*eq = 0;
+				am = strchr(t, '&');
+				if (am)
+					*am = 0;
+				if (want && !kstrtou32(t, 16, &reg) && reg < 0x1000 &&
+				    !kstrtou32(eq + 1, 16, &val) &&
+				    (!am || !kstrtou32(am + 1, 16, &mask))) {
+					u16 old = bcm4360_phy_read(dev, reg);
+
+					bcm4360_phy_mod(dev, reg, mask & 0xffff, val & mask & 0xffff);
+					dev_info(&dev->pdev->dev, "physet: phy[0x%03x] %04x -> %04x\n",
+						 reg, old, bcm4360_phy_read(dev, reg));
+				}
+			}
+		}
+		p += n;
+		if (*p == ',')
+			p++;
+	}
+	kernel_param_unlock(THIS_MODULE);
+}
+
 static void crs_min_pwr(struct bcm4360_dev *dev)
 {
 	static const u8 tbl[3][15] = {
@@ -1553,6 +1607,7 @@ int bcm4360_chanset(struct bcm4360_dev *dev, u16 cs, bool init)
 		bcm4360_txpwr_setup(dev);
 		bcm4360_txpwr_enable(dev);
 	}
+	physet_apply(dev);
 
 	dev_info(&dev->pdev->dev,
 		 "chanset %04x (ch %u, radio rev %u): radio[0x8e0/0x723/0x645] %04x/%04x/%04x phy[0x140/0x339/0x550/0x558] %04x/%04x/%04x/%04x\n",

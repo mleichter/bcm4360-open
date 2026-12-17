@@ -889,6 +889,11 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 		dev->txs_since_cs = 0;
 		bcm4360_txpwr_log(dev, "at stop");
 		bcm4360_txs_hist_log(dev);
+		/* debug: CRS min power, per-core deltas, desense (physet) */
+		dev_info(&dev->pdev->dev, "stop: phy[0x324/0x910/0xb10/0x299/0x3c1] %04x/%04x/%04x/%04x/%04x\n",
+			 bcm4360_phy_read(dev, 0x324), bcm4360_phy_read(dev, 0x910),
+			 bcm4360_phy_read(dev, 0xb10), bcm4360_phy_read(dev, 0x299),
+			 bcm4360_phy_read(dev, 0x3c1));
 		dev_info(&dev->pdev->dev, "rx frames CCK/OFDM/HT/VHT: %u/%u/%u/%u\n",
 			 dev->rx_ft[0], dev->rx_ft[1], dev->rx_ft[2], dev->rx_ft[3]);
 		memset(dev->rx_ft, 0, sizeof(dev->rx_ft));
