@@ -182,7 +182,7 @@ static void bcn_check(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 
 /* debug (rxdbg): clues whether the peer sends A-MPDUs (ampdu.md) */
 static void rx_debug(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
-		     unsigned int len, int ft, const u8 *plcp)
+		     unsigned int len, int ft, const u8 *plcp, bool head)
 {
 	u16 fc = get_unaligned_le16(f), t = get_unaligned_le16(buf + 0x14);
 	u16 st1 = get_unaligned_le16(buf + 0x10), st2 = get_unaligned_le16(buf + 0x12);
@@ -224,6 +224,36 @@ static void rx_debug(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 		}
 		set_bit(sn, seen);
 		clear_bit((sn + 2048) & 4095, seen);	/* forget the far half */
+
+		/*
+		 * position in the aggregate: a new one starts with an HT-SIG
+		 * (or, if we lost that subframe, with a new RX time); sequence
+		 * gaps inside it are subframes we missed
+		 */
+		if (head || !dev->rxd.ht_data || t != dev->rxd.last_t) {
+			dev->rxd.aggs++;
+			if (!head)
+				dev->rxd.head_lost++;
+			dev->rxd.pos = 0;
+			dev->rxd.have_sn = false;
+		} else {
+			u16 gap = (sn - dev->rxd.last_sn) & 4095;
+
+			/* gaps only between first sends (retries come first, out of order) */
+			if (!(fc & IEEE80211_FCTL_RETRY) && dev->rxd.have_sn &&
+			    gap >= 1 && gap <= 32) {
+				for (i = 1; i < gap; i++)
+					dev->rxd.pos_miss[min(dev->rxd.pos + i, 15)]++;
+				dev->rxd.pos += gap;
+			} else {
+				dev->rxd.pos++;
+			}
+		}
+		dev->rxd.pos_got[min_t(u16, dev->rxd.pos, 15)]++;
+		if (!(fc & IEEE80211_FCTL_RETRY)) {
+			dev->rxd.last_sn = sn;
+			dev->rxd.have_sn = true;
+		}
 	}
 	if (dev->rxd.ht_data++ && t == dev->rxd.last_t)
 		dev->rxd.same_t++;
@@ -255,6 +285,18 @@ static void rx_debug_log(struct bcm4360_dev *dev)
 		if (dev->rxd.mcs_first[i] || dev->rxd.mcs_new[i])
 			dev_info(&dev->pdev->dev, "rxdbg: MCS %d: first sends received %u, retries we had missed %u\n",
 				 i, dev->rxd.mcs_first[i], dev->rxd.mcs_new[i]);
+	{
+		char b[400];
+		int n = 0;
+
+		for (i = 0; i < 16; i++)
+			if (dev->rxd.pos_got[i] || dev->rxd.pos_miss[i])
+				n += scnprintf(b + n, sizeof(b) - n, " %d%s:%u/%u", i,
+					       i == 15 ? "+" : "", dev->rxd.pos_got[i],
+					       dev->rxd.pos_miss[i]);
+		dev_info(&dev->pdev->dev, "rxdbg: aggregates %u (HT-SIG subframe lost %u); by position received/missed (gaps only):%s\n",
+			 dev->rxd.aggs, dev->rxd.head_lost, n ? b : " none");
+	}
 	for (i = 0; i < ARRAY_SIZE(dev->rxd.h) && dev->rxd.h[i].n; i++)
 		dev_info(&dev->pdev->dev, "rxdbg: phy0 %04x st1 %04x st2 %04x: %u\n",
 			 dev->rxd.h[i].p0, dev->rxd.h[i].st1, dev->rxd.h[i].st2,
@@ -269,6 +311,7 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	u16 st1 = get_unaligned_le16(buf + 0x10);
 	bool g5 = (cs & 0xc000) == 0xc000;
 	int ch = chanspec_ctl(cs), sig = S8_MIN, i, ft;
+	bool head = false;
 	const u8 *f, *plcp;
 	struct sk_buff *skb;
 	unsigned int len;
@@ -290,12 +333,13 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	dev->rx_ft[ft]++;
 	if (ft == 2) {
 		/* rx.md: later A-MPDU subframes carry a zeroed HT-SIG */
-		if (plcp[0] | plcp[1] | plcp[2])
+		head = plcp[0] | plcp[1] | plcp[2];
+		if (head)
 			memcpy(dev->rx_htsig, plcp, sizeof(dev->rx_htsig));
 		plcp = dev->rx_htsig;
 	}
 	if (rxdbg)
-		rx_debug(dev, buf, f, len, ft, plcp);
+		rx_debug(dev, buf, f, len, ft, plcp, head);
 	if (ft == 2) {		/* HT-SIG */
 		st->encoding = RX_ENC_HT;
 		st->rate_idx = plcp[0] & 0x7f;

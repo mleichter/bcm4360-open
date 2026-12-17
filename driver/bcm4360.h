@@ -323,6 +323,10 @@ struct bcm4360_dev {
 		unsigned int ht_data, same_t, bar, ba, retry;
 		unsigned int retry_dup, retry_new, dup_noretry;
 		unsigned int mcs_first[32], mcs_new[32];	/* per MCS: first sends, retries we missed */
+		unsigned int pos_got[16], pos_miss[16];	/* by A-MPDU subframe position */
+		unsigned int aggs, head_lost;	/* aggregates; ones whose HT-SIG subframe we lost */
+		u16 last_sn, pos;
+		bool have_sn;
 		unsigned long seen[8][BITS_TO_LONGS(4096)];	/* per TID, by sequence number */
 		u16 last_t;
 		struct { u16 st1, st2, p0; unsigned int n; } h[8];
