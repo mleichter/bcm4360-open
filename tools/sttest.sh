@@ -14,6 +14,8 @@
 #   DL=url  afterwards: download url over the interface for up to 30 s and
 #           print the size and speed (receive throughput)
 #   IPERF=host afterwards: iperf3 15 s down (-R) and 15 s up against host
+#   HOLD=s  with IPERF, afterwards: keep a download running for s seconds
+#           (to watch the link from the access point's side)
 #   RTS=n   afterwards: RTS threshold n bytes and 100 pings of 1200 bytes
 #   ROAM=n  afterwards: n roams (wpa_supplicant reassociation) to another
 #           access point of the same network, 20 pings after each; roam k
@@ -193,6 +195,12 @@ if [[ $st == connected && -n ${IPERF:-} ]]; then
   nstat 2>/dev/null | grep -E 'TCPDSACKOldSent|TCPTimeouts|TCPOFOQueue' | awk '{printf "iperf down tcp: %s %s\n", $1, $2}'
   iperfrun "iperf up"
   iw dev "$IF" station dump | grep -E 'tx failed|tx retries' | sed 's/^\s*/iperf station: /'
+  if [[ -n ${HOLD:-} ]]; then
+    echo "hold: download for $HOLD s ($(date +%T))"
+    iperf3 -c "$IPERF" --bind-dev "$IF" -R -t "$HOLD" -i 10 2>/dev/null |
+      awk '/sec/ && !/sender|receiver/{print "hold:", $3, $(NF-1), $NF}'
+    echo "hold: end ($(date +%T))"
+  fi
 fi
 
 if [[ $st == connected && -n ${RTS:-} ]]; then
