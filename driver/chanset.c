@@ -740,11 +740,23 @@ static char *physet = "";
 module_param(physet, charp, 0644);
 MODULE_PARM_DESC(physet, "Debug: PHY writes after each channel set, \"[5:|a:]reg[&mask]=val,...\" (hex; default band 2.4 GHz)");
 
+/* debug: ChipCommon GPIO 1 and 2 as wl drives them (tx.md: outputs, high) */
+static bool gpiowl;
+module_param(gpiowl, bool, 0644);
+MODULE_PARM_DESC(gpiowl, "Debug: drive ChipCommon GPIO 1 and 2 high like wl (default off: inputs)");
+
 static void physet_apply(struct bcm4360_dev *dev)
 {
 	const char *p;
 	bool g5 = cs_is_5g(dev->chanspec);
 
+	if (READ_ONCE(gpiowl)) {
+		cc_mod(dev, CC_GPIOOUT, 0x06, 0x06);
+		cc_mod(dev, CC_GPIOOUTEN, 0x06, 0x06);
+		dev_info(&dev->pdev->dev, "gpiowl: GPIO out/outen %08x/%08x\n",
+			 bcm4360_read32(dev, dev->cc->base + CC_GPIOOUT),
+			 bcm4360_read32(dev, dev->cc->base + CC_GPIOOUTEN));
+	}
 	kernel_param_lock(THIS_MODULE);	/* the string may be replaced via sysfs */
 	p = physet;
 
