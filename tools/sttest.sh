@@ -8,6 +8,9 @@
 #   BAND=2|5 after connecting: if the link is in the other band, roam to the
 #           strongest access point of the same network in this band (exit
 #           if there is none), so that runs are comparable
+#   FREQ=MHz with BAND: roam to the strongest access point on exactly this
+#           frequency (control channel), also when already in the band
+#   BSSID=ap with BAND: only this access point (never printed)
 #   DL=url  afterwards: download url over the interface for up to 30 s and
 #           print the size and speed (receive throughput)
 #   IPERF=host afterwards: iperf3 15 s down (-R) and 15 s up against host
@@ -90,7 +93,10 @@ inband() {	# $1 MHz
     5) (( $1 >= 5180 && $1 <= 5885 ));;
   esac
 }
-if [[ $st == connected && -n ${BAND:-} ]] && ! inband "$(freq)"; then
+want() { inband "$1" && [[ -z ${FREQ:-} || $1 == "$FREQ" ]]; }
+cur() { iw dev "$IF" link | awk '/^Connected to/{print tolower($3)}'; }
+if [[ $st == connected && -n ${BAND:-} ]] &&
+   { ! want "$(freq)" || [[ -n ${BSSID:-} && $(cur) != "${BSSID,,}" ]]; }; then
   SSID=$(iw dev "$IF" link | sed -n 's/^\s*SSID: //p')
   iw dev "$IF" scan >/dev/null 2>&1
   tgt=$(iw dev "$IF" scan dump | awk -v ssid="$SSID" '
@@ -98,7 +104,9 @@ if [[ $st == connected && -n ${BAND:-} ]] && ! inband "$(freq)"; then
     /freq:/{f=int($2)}
     /signal:/{s=$2}
     /^\s*SSID: /{if (substr($0, index($0,"SSID: ")+6)==ssid) print s, b, f}' |
-    while read -r ts tb tf; do inband "$tf" && echo "$ts $tb $tf"; done | sort -rn | head -1)
+    while read -r ts tb tf; do
+      want "$tf" && [[ -z ${BSSID:-} || ${tb,,} == "${BSSID,,}" ]] && echo "$ts $tb $tf"
+    done | sort -rn | head -1)
   if [[ -z $tgt ]]; then
     echo "band $BAND GHz: no access point of the network in this band"
     exit 1
@@ -109,7 +117,7 @@ if [[ $st == connected && -n ${BAND:-} ]] && ! inband "$(freq)"; then
     [[ $(iw dev "$IF" link | awk '/^Connected to/{print $3}') == "$tb" ]] && break
     sleep 0.1
   done
-  inband "$(freq)" && r=yes || r=no
+  want "$(freq)" && [[ -z ${BSSID:-} || $(cur) == "${BSSID,,}" ]] && r=yes || r=no
   echo "band $BAND GHz: moved to $tf MHz ($tsig dBm): $r"
   [[ $r == yes ]] || exit 1
   sleep 3	# addresses and routes settle
