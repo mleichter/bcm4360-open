@@ -305,6 +305,7 @@ struct bcm4360_dev {
 	u32 rx_filter;			/* MAC control filter bits (station.md) */
 	unsigned int rx_ft[4];		/* debug: received frames per format (rx.md) */
 	unsigned int rx_mcs[32], rx_ht40, rx_bad;	/* debug: HT frames by MCS, 40 MHz, bad FCS */
+	u8 rx_htsig[4];		/* HT-SIG of the last aggregate's first subframe (rx.md) */
 	struct {			/* debug: MAC counters (station.md "Counters") */
 		u16 last[64];
 		u32 acc[64];
@@ -321,6 +322,7 @@ struct bcm4360_dev {
 	struct {			/* debug (rxdbg): aggregation clues */
 		unsigned int ht_data, same_t, bar, ba, retry;
 		unsigned int retry_dup, retry_new, dup_noretry;
+		unsigned int mcs_first[32], mcs_new[32];	/* per MCS: first sends, retries we missed */
 		unsigned long seen[8][BITS_TO_LONGS(4096)];	/* per TID, by sequence number */
 		u16 last_t;
 		struct { u16 st1, st2, p0; unsigned int n; } h[8];

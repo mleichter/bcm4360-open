@@ -138,6 +138,12 @@ header in front of the frame is then (IEEE 802.11):
   bit 7 = short guard interval, bit 6 = LDPC, bits 4–5 = STBC.
 - VHT: the VHT-SIG-A fields (todo).
 
+Observed on hardware (open driver, 2.4 and 5 GHz): only the first subframe
+of a received A-MPDU carries the HT-SIG; the later subframes have the
+PLCP bytes zeroed (format bits still say HT). A real HT-SIG never has a zero
+length field, so a frame whose PLCP bytes 0–2 are all zero takes the rate
+of the last HT-SIG seen.
+
 RX header bytes `0x09`–`0x0b`: one signed value per receive core in dBm;
 the strongest is used as the frame's signal level. Checked against wl: for
 two networks on channel 44 wl reports −51 dBm, the open driver measured

@@ -182,7 +182,7 @@ static void bcn_check(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 
 /* debug (rxdbg): clues whether the peer sends A-MPDUs (ampdu.md) */
 static void rx_debug(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
-		     unsigned int len, int ft)
+		     unsigned int len, int ft, const u8 *plcp)
 {
 	u16 fc = get_unaligned_le16(f), t = get_unaligned_le16(buf + 0x14);
 	u16 st1 = get_unaligned_le16(buf + 0x10), st2 = get_unaligned_le16(buf + 0x12);
@@ -208,13 +208,18 @@ static void rx_debug(struct bcm4360_dev *dev, const u8 *buf, const u8 *f,
 		u8 tid = f[hl] & 7;
 		unsigned long *seen = dev->rxd.seen[tid];
 		bool had = test_bit(sn, seen);
+		u8 mcs = plcp[0] & 31;
 
 		if (fc & IEEE80211_FCTL_RETRY) {
-			if (had)
+			if (had) {
 				dev->rxd.retry_dup++;
-			else
+			} else {
 				dev->rxd.retry_new++;
-		} else if (had) {
+				dev->rxd.mcs_new[mcs]++;
+			}
+		} else if (!had) {
+			dev->rxd.mcs_first[mcs]++;
+		} else {
 			dev->rxd.dup_noretry++;
 		}
 		set_bit(sn, seen);
@@ -246,6 +251,10 @@ static void rx_debug_log(struct bcm4360_dev *dev)
 		 dev->rxd.ht_data, dev->rxd.retry, dev->rxd.same_t, dev->rxd.bar, dev->rxd.ba);
 	dev_info(&dev->pdev->dev, "rxdbg: retried MPDUs already received %u (peer missed our ack), new %u (we missed the first); repeats without retry bit %u\n",
 		 dev->rxd.retry_dup, dev->rxd.retry_new, dev->rxd.dup_noretry);
+	for (i = 0; i < 32; i++)
+		if (dev->rxd.mcs_first[i] || dev->rxd.mcs_new[i])
+			dev_info(&dev->pdev->dev, "rxdbg: MCS %d: first sends received %u, retries we had missed %u\n",
+				 i, dev->rxd.mcs_first[i], dev->rxd.mcs_new[i]);
 	for (i = 0; i < ARRAY_SIZE(dev->rxd.h) && dev->rxd.h[i].n; i++)
 		dev_info(&dev->pdev->dev, "rxdbg: phy0 %04x st1 %04x st2 %04x: %u\n",
 			 dev->rxd.h[i].p0, dev->rxd.h[i].st1, dev->rxd.h[i].st2,
@@ -279,8 +288,14 @@ static void rx_deliver(struct bcm4360_dev *dev, const u8 *buf, void *ctx)
 	st->freq = ieee80211_channel_to_frequency(ch, st->band);
 	ft = get_unaligned_le16(buf + 0x04) & 3;	/* rx.md "Rate and signal" */
 	dev->rx_ft[ft]++;
+	if (ft == 2) {
+		/* rx.md: later A-MPDU subframes carry a zeroed HT-SIG */
+		if (plcp[0] | plcp[1] | plcp[2])
+			memcpy(dev->rx_htsig, plcp, sizeof(dev->rx_htsig));
+		plcp = dev->rx_htsig;
+	}
 	if (rxdbg)
-		rx_debug(dev, buf, f, len, ft);
+		rx_debug(dev, buf, f, len, ft, plcp);
 	if (ft == 2) {		/* HT-SIG */
 		st->encoding = RX_ENC_HT;
 		st->rate_idx = plcp[0] & 0x7f;
@@ -886,7 +901,7 @@ static void bcm4360_op_stop(struct ieee80211_hw *hw, bool suspend)
 					o += scnprintf(b + o, sizeof(b) - o, " %d:%u",
 						       k, dev->rx_mcs[k]);
 			if (o)
-				dev_info(&dev->pdev->dev, "rx HT by PLCP MCS (A-MPDU subframes after the first count as 0):%s; 40 MHz %u, bad FCS %u\n",
+				dev_info(&dev->pdev->dev, "rx HT by MCS (A-MPDU subframes counted at the first one's MCS):%s; 40 MHz %u, bad FCS %u\n",
 					 b, dev->rx_ht40, dev->rx_bad);
 			memset(dev->rx_mcs, 0, sizeof(dev->rx_mcs));
 			dev->rx_ht40 = dev->rx_bad = 0;
